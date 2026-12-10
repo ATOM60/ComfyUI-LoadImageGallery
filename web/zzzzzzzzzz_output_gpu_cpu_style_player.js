@@ -32,9 +32,10 @@ function ensureStyles() {
 .cig-vjs-controls{position:absolute;inset:auto 0 0;z-index:4;display:block;padding:8px 8px 4px;background:linear-gradient(transparent,rgba(0,0,0,.82));color:white;box-sizing:border-box;transition:opacity .15s}
 .cig-vjs-controls:not([data-visible]):not(:focus-within){opacity:0;pointer-events:none}
 .cig-vjs-surface:hover .cig-vjs-controls{pointer-events:auto}
-.cig-vjs-row{display:flex;align-items:center;gap:4px;min-width:0}
+.cig-vjs-row{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}
 .cig-vjs-row button,.cig-vjs-row media-play-button,.cig-vjs-row media-mute-button,.cig-vjs-row media-fullscreen-button{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:30px;border:0;background:transparent;color:#fff;cursor:pointer;font:15px Arial,sans-serif;padding:2px;box-sizing:border-box}
 .cig-vjs-row button:hover,.cig-vjs-row media-play-button:hover,.cig-vjs-row media-mute-button:hover,.cig-vjs-row media-fullscreen-button:hover{background:#ffffff22}
+.cig-vjs-row input[type="range"]{width:60px;min-width:28px;flex:0 1 60px;margin:0;accent-color:white;cursor:pointer}
 .cig-vjs-row select{background:#252525;color:white;border:1px solid #777;border-radius:4px;font:12px Arial,sans-serif;max-width:66px}
 .cig-vjs-row media-time{font:11px Arial,sans-serif;white-space:nowrap}
 .cig-vjs-row .cig-vjs-spacer{flex:1;min-width:0}
@@ -76,6 +77,14 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     const syncRate=()=>{const v=video.playbackRate;rate.value=String(Math.round(v*20)/20);save(RATE_KEY,v);};
     rate.addEventListener("change",()=>{video.defaultPlaybackRate=video.playbackRate=Number(rate.value);},{signal});syncRate();
     row.insertBefore(prev,row.firstChild);row.append(rate,next);
+    if(videojs){
+        const volume=document.createElement("input");volume.type="range";volume.min="0";volume.max="1";volume.step=".05";
+        volume.title=T.mute;volume.setAttribute("aria-label",T.mute);
+        const syncVolume=()=>{volume.value=String(video.muted?0:video.volume);};
+        volume.addEventListener("input",()=>{video.volume=Number(volume.value);video.muted=video.volume===0;},{signal});
+        video.addEventListener("volumechange",syncVolume,{signal});syncVolume();
+        row.insertBefore(volume,row.querySelector("media-fullscreen-button"));
+    }
     const toggleFs=()=>{if(FS()===surface)document.exitFullscreen?.().catch(()=>{});else surface.requestFullscreen?.().catch(()=>{});};
     if(!videojs)row.append(button(T.fs,"⛶",toggleFs,signal));
     video.addEventListener("ratechange",syncRate,{signal});
@@ -86,7 +95,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     // One gesture owner. No canvas compositing except during the intentional zoom.
     surface.addEventListener("pointerdown",e=>{
         if(e.target!==video||e.button!==0||e.isPrimary===false||(!videojs&&e.clientY>video.getBoundingClientRect().bottom-75))return;
-        suppressClick=false; hold=holdToZoom(e,()=>video.videoWidth?{element:video}:null);
+        suppressClick=false; hold=holdToZoom(e,()=>video.isConnected&&video.videoWidth?{element:video}:null);
     },{capture:true,signal});
     window.addEventListener("pointerup",()=>{if(hold?.used){suppressClick=true;clearTimeout(clickTimer);}hold=null;},{capture:true,signal});
     window.addEventListener("pointercancel",()=>{hold=null;},{signal});
@@ -101,5 +110,5 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     surface.addEventListener("dblclick",e=>{if(e.target!==video||!videojs)return;e.preventDefault();e.stopImmediatePropagation();},{capture:true,signal});
     root.addEventListener("click",e=>e.stopPropagation(),{signal});
     root.addEventListener("dblclick",e=>e.stopPropagation(),{signal});
-    return { root,surface,videojs,dispose(){ctl.abort();clearTimeout(clickTimer);if(FS()===surface)document.exitFullscreen?.().catch(()=>{});root.remove();} };
+    return { root,surface,videojs,requestFullscreen:toggleFs,dispose(){ctl.abort();hold?.cancel();clearTimeout(clickTimer);if(FS()===surface)document.exitFullscreen?.().catch(()=>{});root.remove();} };
 }
