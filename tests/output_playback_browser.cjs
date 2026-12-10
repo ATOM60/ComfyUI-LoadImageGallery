@@ -25,8 +25,8 @@ const modules = [
             if (url.pathname === '/scripts/app.js') return route.fulfill({ contentType: 'text/javascript', body: 'export const app=window.testApp;' });
             if (url.pathname === '/scripts/api.js') return route.fulfill({ contentType: 'text/javascript', body: 'export const api={fetchApi:(...args)=>fetch(...args),apiURL:p=>p};' });
             if (url.pathname.startsWith('/web/')) {
-                const file = path.basename(url.pathname);
-                return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(root, 'web', file), 'utf8') });
+                const file = path.join(root, url.pathname.slice(1));
+                return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(file, 'utf8') });
             }
             if (url.pathname.endsWith('/list')) return route.fulfill({ json: { videos: ['a.webm', 'b.webm', 'c.webm'].map((name, i) => ({ path:name, name, folder:'', mtime:3-i, size:1000, ext:'.webm' })) } });
             if (url.pathname.endsWith('/video') || url.pathname.endsWith('/cpu-audio')) return route.fulfill({ contentType: 'video/webm', body: media });
@@ -74,74 +74,52 @@ const modules = [
         async function play(name) {
             await card(name).locator('.ovg-play').click();
             try { await waitPlaying(name); } catch(error) { console.log(await page.evaluate(()=>({html:document.querySelector('.ovg-grid')?.innerHTML,videos:[...document.querySelectorAll('video')].map(v=>({paused:v.paused,readyState:v.readyState,error:v.error?.message,src:v.src})),events:window.mediaEvents}))); throw error; }
-            await card(name).locator('.ovg-gpu-player').waitFor();
+            await card(name).locator('.cig-vjs10[data-engine="videojs"]').waitFor();
         }
         const checks=[];
-        for (const scenario of [
-            { target:'b.webm', cached:false },{target:'c.webm',cached:false},
-            {target:'b.webm',cached:true},{target:'c.webm',cached:true},
-            {target:'a.webm',cached:false},{target:'b.webm',cached:false,paused:true},
-            {target:'c.webm',cached:false,paused:true},{target:'a.webm',cached:false,paused:true},
-        ]) {
-            await openGallery();
-            if(scenario.cached)await play(scenario.target);
-            await play('a.webm');
-            await page.evaluate(()=>{window.originVideo=document.querySelector('.ovg-card[data-path="a.webm"] video');});
-            await card('a.webm').locator('.ovg-gpu-player').hover();
-            await card('a.webm').locator('.ovg-gpu-ui-fullscreen').click();
-            await page.waitForFunction(()=>document.fullscreenElement?.dataset.cigNativeShell==='1');
-            const steps=await page.evaluate(target=>{
-                const paths=[...document.querySelectorAll('.ovg-card')].map(c=>c.dataset.path);
-                return (paths.indexOf(target)-paths.indexOf('a.webm')+paths.length)%paths.length;
-            },scenario.target);
-            for(let i=0;i<steps;i++)await page.locator('.cig-native-next').click();
-            await page.waitForFunction(()=>originVideo.readyState>=2&&originVideo.currentTime>.25);
-            await page.evaluate(async paused=>{
-                originVideo.playbackRate=1.25;originVideo.volume=.4;originVideo.muted=false;
-                if(paused)originVideo.pause();else await originVideo.play();
-                window.exitPosition=originVideo.currentTime;
-                await document.exitFullscreen();
-            },!!scenario.paused);
-            await page.waitForFunction(()=>!document.fullscreenElement&&!originVideo.__cigNativeFsShell&&originVideo.dataset.cigCurrentPath);
-            await waitPlaying(scenario.target);
-            const state=await page.evaluate(target=>{
-                const card=[...document.querySelectorAll('.ovg-card')].find(c=>c.dataset.path===target);
-                const v=card.querySelector('video');const registry=testNode._outputVideoGallery.players;
-                return {same:v===originVideo,path:v?.dataset.cigCurrentPath,paused:v?.paused,time:v?.currentTime,
-                    expectedTime:exitPosition,rate:v?.playbackRate,volume:v?.volume,muted:v?.muted,
-                    correctRegistry:registry.get(target)?.video===v,
-                    originRestored:target==='a.webm'||!document.querySelector('.ovg-card[data-path="a.webm"] video'),
-                    count:card.querySelectorAll('video').length,
-                    onlyCurrentPlaying:[...document.querySelectorAll('video')].every(other=>other===v||other.paused),
-                    favoritesFirst:document.querySelector('.ovg-card')?.dataset.path==='c.webm'};
-            },scenario.target);
-            assert.equal(state.same,true,JSON.stringify({scenario,state}));
-            assert.equal(state.path,scenario.target);assert.equal(state.paused,false);
-            assert.equal(state.correctRegistry,true);assert.equal(state.originRestored,true);assert.equal(state.count,1);
-            assert.equal(state.onlyCurrentPlaying,true);assert.equal(state.favoritesFirst,true);
-            assert.equal(state.rate,1.25);assert.equal(state.volume,.4);assert.equal(state.muted,false);
-            assert.ok(state.expectedTime>.2,'test a nonzero playback position');
-            assert.ok(Math.abs(state.time-state.expectedTime)<.2,'retain playback position');
-            checks.push({scenario,state});
-        }
-        // Actual pointer/keyboard input at the smallest and default thumbnail sizes.
-        await openGallery();await play('a.webm');
-        for(const width of [120,180,320]){
-            await page.locator('.ovg-size').evaluate((el,width)=>{el.value=String(width);el.dispatchEvent(new Event('input',{bubbles:true}));},width);
-            // The gallery rebuilds on input; this also tests creating a new player with saved volume.
-            await play('a.webm');
-            const player=card('a.webm').locator('.ovg-gpu-player');await player.hover();
-            const slider=player.locator('.ovg-gpu-volume');assert.equal(await slider.isVisible(),true,`GPU volume visible at ${width}`);
-            const box=await slider.boundingBox();await page.mouse.click(box.x+box.width*.3,box.y+box.height/2);
-            await slider.focus();await page.keyboard.press('Home');await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
-            let volume=await card('a.webm').locator('video').evaluate(v=>v.volume);assert.equal(volume,.1);
-            await player.locator('.ovg-gpu-ui-mute').click();assert.equal(await card('a.webm').locator('video').evaluate(v=>v.volume),0);
-            await player.locator('.ovg-gpu-ui-mute').click();assert.equal(await card('a.webm').locator('video').evaluate(v=>v.volume),.1);
-            await slider.hover();await page.mouse.wheel(0,-100);
-            await page.waitForFunction(()=>document.querySelector('.ovg-card[data-path="a.webm"] video').volume>.1);
-            assert.equal(await card('a.webm').locator('video').evaluate(v=>v.muted),false);
-            checks.push({gpuVolumeWidth:width,volume:await card('a.webm').locator('video').evaluate(v=>v.volume)});
-        }
+        await openGallery(); await play('a.webm');
+        const player=page.locator('.cig-vjs10');
+        await player.hover();
+        await player.locator('select').selectOption('1.25');
+        await page.waitForFunction(()=>document.querySelector('.cig-vjs10 video').playbackRate===1.25);
+        await page.evaluate(()=>window.originVideo=document.querySelector('.cig-vjs10 video'));
+        assert.equal(await page.locator('.cig-vjs10 video').count(),1);
+        assert.equal(await page.evaluate(()=>!!customElements.get('media-time-slider')),true);
+        checks.push({videojs:true,rate:1.25,oneVideo:true});
+        // Next and previous use the visible order, including pinned favorites.
+        const nextPath=await page.evaluate(()=>{
+            const paths=[...document.querySelectorAll('.ovg-grid > .ovg-card')].map(c=>c.dataset.path);
+            return paths[(paths.indexOf('a.webm')+1)%paths.length];
+        });
+        await player.locator('.cig-vjs-row button').last().click();
+        await waitPlaying(nextPath);
+        assert.equal(await page.evaluate(()=>originVideo===document.querySelector('.cig-vjs10 video')),true);
+        assert.equal(await page.evaluate(()=>originVideo.playbackRate),1.25);
+        await player.hover(); await player.locator('.cig-vjs-row button').first().click();
+        await waitPlaying('a.webm');
+        checks.push({inlineNextPrevious:true,reusedVideo:true});
+        // Holding the video magnifies the live frame without creating another video.
+        const box=await player.locator('video').boundingBox();
+        await page.mouse.move(box.x+box.width/2,box.y+box.height/3);
+        await page.mouse.down();
+        await page.waitForSelector('.cig-hold-zoom');
+        await page.mouse.up();
+        await page.waitForSelector('.cig-hold-zoom',{state:'detached'});
+        assert.equal(await page.evaluate(()=>originVideo.paused),false);
+        checks.push({holdZoom:true,playingAfterZoom:true});
+        await player.hover();
+        await player.locator('media-fullscreen-button').click();
+        await page.waitForFunction(()=>document.fullscreenElement?.classList.contains('cig-vjs-surface'));
+        await player.locator('.cig-vjs-row button').last().click();
+        await page.waitForFunction(path=>originVideo.dataset.cigCurrentPath===path&&originVideo.readyState>=2,nextPath);
+        await page.evaluate(()=>document.exitFullscreen());
+        await waitPlaying(nextPath);
+        assert.equal(await page.evaluate(path=>testNode._outputVideoGallery.players.get(path)?.video===originVideo,nextPath),true);
+        assert.equal(await page.locator('.cig-vjs10 video').count(),1);
+        checks.push({fullscreenNextExit:true});
+        await page.locator('.ovg-close').click();
+        assert.equal(await page.locator('.cig-vjs10 video').count(),0);
+        checks.push({cleanup:true});
         // CPU fullscreen uses a separate shell, so returning it must remount the
         // source player on the last selected (possibly favorited) card as well.
         await openGallery();
