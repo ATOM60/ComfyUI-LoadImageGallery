@@ -636,7 +636,10 @@ class LoadImageGallery(LoadImage):
     @classmethod
     def INPUT_TYPES(cls):
         files = _ImagePathOptions(_all_images_recursive() or [""])
-        return {"required": {"image": (files, {"image_upload": True, "allow_batch": False, "tooltip": "Load an image from input or an absolute path. Use the gallery to choose visually."})}}
+        # The gallery accepts server-local absolute paths, not only ComfyUI assets.
+        # Do not opt this combo into the frontend's standard media asset scan.
+        # The frontend extension registers the native upload widget separately.
+        return {"required": {"image": (files, {"allow_batch": False, "tooltip": "Load an image from input or an absolute path. Use the gallery to choose visually."})}}
 
     CATEGORY = "image"
     DESCRIPTION = "Load images from ComfyUI input or any absolute folder with a cached visual gallery."
