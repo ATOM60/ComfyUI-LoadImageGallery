@@ -40,6 +40,11 @@ async function runMode(browser, vue) {
         app.graph.setDirtyCanvas(true, true);
         await sleep(1500);
         const out = { first, count: listing.images.length, newSize: [...node.size] };
+        const response = await app.api.fetchApi('/object_info/LoadImageGallery');
+        if (!response.ok) throw new Error('Cannot fetch LoadImageGallery definition');
+        const definition = (await response.json()).LoadImageGallery;
+        out.imageInputOptions = definition.input.required.image[1];
+        out.nativeUploadWidgets = node.widgets.filter(w => w.name === 'upload' && typeof w.callback === 'function').length;
         const panel = () => document.querySelector('.cig-node-panel');
         out.panels = document.querySelectorAll('.cig-node-panel').length;
         out.drawnOnNode = node.widgets.filter(w => node.isWidgetVisible ? node.isWidgetVisible(w) : !w.hidden).map(w => w.name);
@@ -187,6 +192,8 @@ async function runMode(browser, vue) {
                 ['no page errors', errors.length === 0, errors.join('; ')],
                 ['one panel', r.panels === 1],
                 ['only the panel is drawn on the node', JSON.stringify(r.drawnOnNode) === JSON.stringify(['cig_gallery_panel']), JSON.stringify(r.drawnOnNode)],
+                ['gallery path combo is not marked for standard media scanning', !r.imageInputOptions.image_upload, JSON.stringify(r.imageInputOptions)],
+                ['native file upload widget is retained exactly once', r.nativeUploadWidgets === 1, String(r.nativeUploadWidgets)],
                 ['image combo stays in the properties panel', r.imageInPanel === 'shown' || r.imageInPanel === 'n/a', r.imageInPanel],
                 ['new node gets room for the image', r.newSize[1] >= 440, JSON.stringify(r.newSize)],
                 ['preview image loads', r.loaded],
