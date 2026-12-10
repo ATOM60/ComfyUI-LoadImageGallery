@@ -1465,6 +1465,16 @@ function installGalleryNode(node, isNew) {
 
 app.registerExtension({
     name: EXTENSION_NAME,
+    beforeRegisterNodeDef(_nodeType, nodeData) {
+        if (nodeData.name !== NODE_CLASS) return;
+        const required = nodeData.input?.required;
+        if (!required?.image || required.upload) return;
+        // Keep ComfyUI's native file upload, drag/drop and image callback without
+        // marking the gallery's custom path combo as an asset-library input.
+        required.upload = ["IMAGEUPLOAD", {
+            imageInputName: "image", image_upload: true, allow_batch: false,
+        }];
+    },
     beforeConfigureGraph(graphData) { captureSerializedGalleryImage(graphData); },
     loadedGraphNode(node) {
         if (node.comfyClass !== NODE_CLASS && node.type !== NODE_CLASS) return;
