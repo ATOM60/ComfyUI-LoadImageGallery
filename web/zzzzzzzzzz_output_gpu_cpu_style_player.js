@@ -35,7 +35,6 @@ function ensureStyles() {
 .cig-vjs-row{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:nowrap}
 .cig-vjs-row > *{align-self:center;margin-block:0}
 .cig-vjs10:not(:fullscreen):not(:has(:fullscreen)) .cig-vjs-full-only{display:none!important}
-.cig-vjs10:not(:fullscreen):not(:has(:fullscreen)) .cig-vjs-badge{display:none!important}
 .cig-vjs-row button,.cig-vjs-row media-play-button,.cig-vjs-row media-mute-button,.cig-vjs-row media-fullscreen-button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:30px;min-width:24px;min-height:30px;flex:0 0 28px;border:0;background:transparent;color:#fff;cursor:pointer;font:15px/1 Arial,sans-serif;padding:0;margin:0;box-sizing:border-box;vertical-align:middle}
 .cig-vjs-row button svg,.cig-vjs-row media-play-button svg{display:block;width:18px;height:18px;flex:none;fill:currentColor}
 .cig-vjs-row select{height:26px;line-height:normal;margin:0;align-self:center}
@@ -50,7 +49,6 @@ function ensureStyles() {
 .cig-vjs-fill{background:white;width:var(--media-slider-fill,0%)}
 .cig-vjs-thumb{position:absolute;left:var(--media-slider-fill,0%);top:50%;translate:-50% -50%;width:11px;height:11px;background:white;border-radius:50%}
 .cig-vjs-row media-play-button:not([data-paused]) .cig-play,.cig-vjs-row media-play-button[data-paused] .cig-pause{display:none}
-.cig-vjs-badge{position:absolute;left:7px;top:7px;z-index:2;padding:3px 5px;color:#d6e8ff;background:#0009;border-radius:4px;font:10px Arial,sans-serif;pointer-events:none}
 .cig-vjs10:not([data-engine="videojs"]) .cig-vjs-fallback{position:absolute;top:6px;right:6px;z-index:5;display:flex;background:#0009;align-items:center}
 .cig-vjs10:not([data-engine="videojs"]) .cig-vjs-fallback button,.cig-vjs10:not([data-engine="videojs"]) .cig-vjs-fallback select{color:white;background:#252525;border:1px solid #666;padding:4px}
 `;
@@ -69,7 +67,6 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     const holder=video.parentElement; holder.insertBefore(root,video); root.append(surface); surface.append(video);
     video.controls=!videojs;video.loop=true;video.playsInline=true;video.preload="metadata";
     video.defaultPlaybackRate=video.playbackRate=read(RATE_KEY,.25,3,1);video.volume=read(VOLUME_KEY,0,1,1);
-    const badge=document.createElement("span");badge.className="cig-vjs-badge";badge.textContent=videojs?"GPU · Video.js":"GPU · Native";surface.append(badge);
     let row;
     if(videojs){
         const controls=document.createElement("media-controls");
@@ -87,7 +84,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     rate.addEventListener("change",()=>{video.defaultPlaybackRate=video.playbackRate=Number(rate.value);},{signal});syncRate();
     row.insertBefore(prev,row.firstChild);
     const fsButton=row.querySelector("media-fullscreen-button");
-    row.insertBefore(rate,fsButton);row.insertBefore(next,fsButton);
+    row.insertBefore(rate,fsButton);
     if(videojs){
         const volume=document.createElement("input");volume.type="range";volume.min="0";volume.max="1";volume.step=".05";
         volume.classList.add("cig-vjs-full-only");volume.title=T.mute;volume.setAttribute("aria-label",T.mute);
@@ -98,6 +95,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     }
     const toggleFs=()=>{if(FS()===surface)document.exitFullscreen?.().catch(()=>{});else surface.requestFullscreen?.().catch(()=>{});};
     if(!videojs)row.append(button(T.fs,"⛶",toggleFs,signal));
+    row.append(next);
     video.addEventListener("ratechange",syncRate,{signal});
     video.addEventListener("volumechange",()=>save(VOLUME_KEY,video.volume),{signal});
     let wasFullscreen=false, clickTimer=0, hold=null, suppressClick=false;
