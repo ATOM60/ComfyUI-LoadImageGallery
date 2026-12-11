@@ -1,0 +1,59 @@
+name: Vendor Video.js 10 experiment
+on:
+  push:
+    branches: [refactor/output-video-player]
+    paths:
+      - '.github/workflows/vendor-videojs.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  vendor:
+    if: github.ref == 'refs/heads/refactor/output-video-player'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refactor/output-video-player
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build pinned local ES module
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          npm install --prefix "$work" --no-audit --no-fund --save-exact @videojs/html@10.8.0 esbuild@0.25.12
+          cat > "$work/entry.mjs" <<'EOF'
+          import '@videojs/html/video/player';
+          import '@videojs/html/ui/container';
+          import '@videojs/html/ui/controls';
+          import '@videojs/html/ui/controls-content';
+          import '@videojs/html/ui/controls-group';
+          import '@videojs/html/ui/time-slider';
+          import '@videojs/html/ui/slider-track';
+          import '@videojs/html/ui/slider-buffer';
+          import '@videojs/html/ui/slider-fill';
+          import '@videojs/html/ui/slider-thumb';
+          import '@videojs/html/ui/play-button';
+          import '@videojs/html/ui/mute-button';
+          import '@videojs/html/ui/fullscreen-button';
+          import '@videojs/html/ui/time';
+          EOF
+          mkdir -p web/vendor
+          "$work/node_modules/.bin/esbuild" "$work/entry.mjs" --bundle --format=esm --minify --legal-comments=linked --outfile=web/vendor/videojs10.mjs
+          cp "$work/package-lock.json" web/vendor/videojs10.package-lock.json
+          test -s web/vendor/videojs10.mjs
+          node --check web/vendor/videojs10.mjs
+          # Preserve upstream legal notices and package provenance.
+          find "$work/node_modules/@videojs" -iname 'license*' -type f -print -exec cat {} \; > web/vendor/videojs10.LICENSES.txt
+      - name: Commit local bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add web/vendor
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Vendor pinned Video.js 10.8.0 browser bundle'
+          git push origin HEAD:refactor/output-video-player

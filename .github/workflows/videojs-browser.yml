@@ -1,0 +1,28 @@
+name: Video.js gallery browser checks
+on:
+  push:
+    branches: [refactor/output-video-player]
+    paths:
+      - 'web/**'
+      - 'tests/output_playback_browser.cjs'
+      - '.github/workflows/videojs-browser.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run browser regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s web/vendor/videojs10.mjs
+          work="$(mktemp -d)"
+          npm install --prefix "$work" --no-audit --no-fund playwright@1.57.0
+          "$work/node_modules/.bin/playwright" install --with-deps chromium
+          PLAYWRIGHT_MODULE="$work/node_modules/playwright" node tests/output_playback_browser.cjs

@@ -1,0 +1,755 @@
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/dist/dev/media/dom/license-transforms.js.map
+{"version":3,"file":"license-transforms.js","names":[],"sources":["../../../../src/media/dom/license-transforms.ts"],"sourcesContent":["/**\n * Shipped, tree-shakable request/response transform helpers a consumer drops into `source.drm[ks]` slots — a\n * form-encoding {@link DrmRequestTransform} factory for the `spc=` FairPlay dialect, and {@link DrmResponseTransform}\n * unwrappers for providers that envelope the raw CDM license. Nothing imports them by default — a composition that\n * needs none pays for none — mirroring Shaka's library-of-named-functions model rather than an always-on auto-detect.\n */\nimport type { DrmRequest, DrmResponseTransform } from '../drm';\n\n/** Decode UTF-8 bytes to text, or `undefined` when the bytes are not valid UTF-8 (i.e. already-binary payload). */\nfunction textOrUndefined(bytes: Uint8Array<ArrayBuffer>): string | undefined {\n  try {\n    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);\n  } catch {\n    return undefined;\n  }\n}\n\n/** BufferSource → its bytes, without copying. */\nexport function bufferSourceBytes(source: BufferSource): Uint8Array {\n  return source instanceof ArrayBuffer\n    ? new Uint8Array(source)\n    : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);\n}\n\n/** Bytes to base64 (standard alphabet). A byte-by-byte loop: an SPC runs kilobytes, past spread-argument limits. */\nfunction bytesToBase64(bytes: Uint8Array): string {\n  let binary = '';\n\n  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);\n\n  return btoa(binary);\n}\n\n/** Base64 (standard alphabet) to bytes, matching the `data:`-URI decode in `key-systems.ts`. */\nfunction base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {\n  const binary = atob(base64);\n  const bytes = new Uint8Array(binary.length);\n\n  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);\n\n  return bytes;\n}\n\n/** Options for {@link formEncodeLicenseRequest}. */\nexport interface FormEncodeLicenseRequestOptions {\n  /**\n   * Extra form fields appended after `spc` — KeyOS's per-asset `assetId`, for example. Names and values are\n   * URL-encoded.\n   */\n  fields?: Record<string, string>;\n  /**\n   * URL-encode the base64 payload (the default, and what standard form decoding expects — a bare `+` decodes as a\n   * space). KeyOS documents that its base64 must NOT be URL-encoded; pass `false` there.\n   */\n  urlEncode?: boolean;\n}\n\n/**\n * Build a {@link DrmRequestTransform} that form-encodes the CDM message — `spc=<base64>` plus any extra fields, with\n * `Content-Type: application/x-www-form-urlencoded` — the FairPlay request dialect DRMtoday, PallyCon/DoveRunner, and\n * BuyDRM KeyOS share, each parameterized a little differently, hence a factory rather than a value. Everything else on\n * the request (URL, method, other headers) passes through, and a request with no body is returned untouched. Drop the\n * result into a key system's slot:\n *\n * ```ts\n * source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseRequest: formEncodeLicenseRequest() };\n * ```\n */\nexport function formEncodeLicenseRequest(\n  options: FormEncodeLicenseRequestOptions = {}\n): (request: DrmRequest) => DrmRequest {\n  const { fields = {}, urlEncode = true } = options;\n\n  return (request) => {\n    if (request.body === null) return request;\n\n    const base64 = bytesToBase64(bufferSourceBytes(request.body));\n    const spc = urlEncode ? encodeURIComponent(base64) : base64;\n    const extra = Object.entries(fields)\n      .map(([name, value]) => `&${encodeURIComponent(name)}=${encodeURIComponent(value)}`)\n      .join('');\n\n    return {\n      ...request,\n      headers: { ...request.headers, 'Content-Type': 'application/x-www-form-urlencoded' },\n      body: new TextEncoder().encode(`spc=${spc}${extra}`),\n    };\n  };\n}\n\n/**\n * Unwrap a FairPlay CKC that a license server returned wrapped, into the raw bytes `session.update` expects. Handles\n * the three wrapped shapes the field has converged on — an XML `<ckc>base64</ckc>` envelope and a JSON object keyed by\n * `ckc`, `CkcMessage`, or `License`, each carrying base64 — and passes anything else through untouched, so a server\n * that already returns the raw binary CKC (Mux, EZDRM) is unaffected.\n *\n * Faithful to Shaka's `commonFairPlayResponse` (`lib/drm/fairplay.js`): a response is only base64-decoded when a\n * wrapper is recognised; a bare payload is left alone. Drop it into a key system's slot:\n *\n * ```ts\n * source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseResponse: detectFairPlayCkc };\n * ```\n */\nexport const detectFairPlayCkc = ((response) => {\n  const text = textOrUndefined(response)?.trim();\n  if (text === undefined) return response;\n\n  let payload: unknown;\n\n  if (text.startsWith('<ckc>') && text.endsWith('</ckc>')) {\n    payload = text.slice(5, -6);\n  } else {\n    try {\n      const wrapper = JSON.parse(text) as Record<string, unknown> | null;\n\n      payload = wrapper?.['ckc'] ?? wrapper?.['CkcMessage'] ?? wrapper?.['License'];\n    } catch {\n      // Not JSON — a bare payload; leave it untouched below.\n    }\n  }\n\n  return typeof payload === 'string' ? base64ToBytes(payload) : response;\n}) satisfies DrmResponseTransform;\n\n/**\n * Unwrap a JSON-wrapped license into the raw bytes `session.update` expects — the shape castLabs DRMtoday returns for\n * Widevine by default, `{ \"license\": \"<base64>\" }`. Passes a non-JSON or non-string-`license` response through\n * untouched. Drop it into a key system's slot:\n *\n * ```ts\n * source.drm['com.widevine.alpha'] = { licenseUrl, headers, licenseResponse: unwrapJsonLicense };\n * ```\n */\nexport const unwrapJsonLicense = ((response) => {\n  const text = textOrUndefined(response);\n  if (text === undefined) return response;\n\n  let license: unknown;\n\n  try {\n    license = (JSON.parse(text) as Record<string, unknown> | null)?.['license'];\n  } catch {\n    return response;\n  }\n\n  return typeof license === 'string' ? base64ToBytes(license) : response;\n}) satisfies DrmResponseTransform;\n"],"mappings":";;AASA,SAAS,gBAAgB,OAAoD;CAC3E,IAAI;EACF,OAAO,IAAI,YAAY,SAAS,EAAE,OAAO,KAAK,CAAC,CAAC,CAAC,OAAO,KAAK;CAC/D,QAAQ;EACN;CACF;AACF;;AAGA,SAAgB,kBAAkB,QAAkC;CAClE,OAAO,kBAAkB,cACrB,IAAI,WAAW,MAAM,IACrB,IAAI,WAAW,OAAO,QAAQ,OAAO,YAAY,OAAO,UAAU;AACxE;;AAGA,SAAS,cAAc,OAA2B;CAChD,IAAI,SAAS;CAEb,KAAK,IAAI,IAAI,GAAG,IAAI,MAAM,QAAQ,KAAK,UAAU,OAAO,aAAa,MAAM,EAAG;CAE9E,OAAO,KAAK,MAAM;AACpB;;AAGA,SAAS,cAAc,QAAyC;CAC9D,MAAM,SAAS,KAAK,MAAM;CAC1B,MAAM,QAAQ,IAAI,WAAW,OAAO,MAAM;CAE1C,KAAK,IAAI,IAAI,GAAG,IAAI,OAAO,QAAQ,KAAK,MAAM,KAAK,OAAO,WAAW,CAAC;CAEtE,OAAO;AACT;;;;;;;;;;;;AA2BA,SAAgB,yBACd,UAA2C,CAAC,GACP;CACrC,MAAM,EAAE,SAAS,CAAC,GAAG,YAAY,SAAS;CAE1C,QAAQ,YAAY;EAClB,IAAI,QAAQ,SAAS,MAAM,OAAO;EAElC,MAAM,SAAS,cAAc,kBAAkB,QAAQ,IAAI,CAAC;EAC5D,MAAM,MAAM,YAAY,mBAAmB,MAAM,IAAI;EACrD,MAAM,QAAQ,OAAO,QAAQ,MAAM,CAAC,CACjC,KAAK,CAAC,MAAM,WAAW,IAAI,mBAAmB,IAAI,EAAE,GAAG,mBAAmB,KAAK,GAAG,CAAC,CACnF,KAAK,EAAE;EAEV,OAAO;GACL,GAAG;GACH,SAAS;IAAE,GAAG,QAAQ;IAAS,gBAAgB;GAAoC;GACnF,MAAM,IAAI,YAAY,CAAC,CAAC,OAAO,OAAO,MAAM,OAAO;EACrD;CACF;AACF;;;;;;;;;;;;;;AAeA,MAAa,sBAAsB,aAAa;CAC9C,MAAM,OAAO,gBAAgB,QAAQ,CAAC,EAAE,KAAK;CAC7C,IAAI,SAAS,KAAA,GAAW,OAAO;CAE/B,IAAI;CAEJ,IAAI,KAAK,WAAW,OAAO,KAAK,KAAK,SAAS,QAAQ,GACpD,UAAU,KAAK,MAAM,GAAG,EAAE;MAE1B,IAAI;EACF,MAAM,UAAU,KAAK,MAAM,IAAI;EAE/B,UAAU,UAAU,UAAU,UAAU,iBAAiB,UAAU;CACrE,QAAQ,CAER;CAGF,OAAO,OAAO,YAAY,WAAW,cAAc,OAAO,IAAI;AAChE;;;;;;;;;;AAWA,MAAa,sBAAsB,aAAa;CAC9C,MAAM,OAAO,gBAAgB,QAAQ;CACrC,IAAI,SAAS,KAAA,GAAW,OAAO;CAE/B,IAAI;CAEJ,IAAI;EACF,UAAW,KAAK,MAAM,IAAI,CAAC,GAAsC;CACnE,QAAQ;EACN,OAAO;CACT;CAEA,OAAO,OAAO,YAAY,WAAW,cAAc,OAAO,IAAI;AAChE"}/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/dist/dev/media/dom/license-transforms.js
+//#region src/media/dom/license-transforms.ts
+/** Decode UTF-8 bytes to text, or `undefined` when the bytes are not valid UTF-8 (i.e. already-binary payload). */
+function textOrUndefined(bytes) {
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+	} catch {
+		return;
+	}
+}
+/** BufferSource → its bytes, without copying. */
+function bufferSourceBytes(source) {
+	return source instanceof ArrayBuffer ? new Uint8Array(source) : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+}
+/** Bytes to base64 (standard alphabet). A byte-by-byte loop: an SPC runs kilobytes, past spread-argument limits. */
+function bytesToBase64(bytes) {
+	let binary = "";
+	for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+	return btoa(binary);
+}
+/** Base64 (standard alphabet) to bytes, matching the `data:`-URI decode in `key-systems.ts`. */
+function base64ToBytes(base64) {
+	const binary = atob(base64);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+/**
+* Build a {@link DrmRequestTransform} that form-encodes the CDM message — `spc=<base64>` plus any extra fields, with
+* `Content-Type: application/x-www-form-urlencoded` — the FairPlay request dialect DRMtoday, PallyCon/DoveRunner, and
+* BuyDRM KeyOS share, each parameterized a little differently, hence a factory rather than a value. Everything else on
+* the request (URL, method, other headers) passes through, and a request with no body is returned untouched. Drop the
+* result into a key system's slot:
+*
+* ```ts
+* source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseRequest: formEncodeLicenseRequest() };
+* ```
+*/
+function formEncodeLicenseRequest(options = {}) {
+	const { fields = {}, urlEncode = true } = options;
+	return (request) => {
+		if (request.body === null) return request;
+		const base64 = bytesToBase64(bufferSourceBytes(request.body));
+		const spc = urlEncode ? encodeURIComponent(base64) : base64;
+		const extra = Object.entries(fields).map(([name, value]) => `&${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("");
+		return {
+			...request,
+			headers: {
+				...request.headers,
+				"Content-Type": "application/x-www-form-urlencoded"
+			},
+			body: new TextEncoder().encode(`spc=${spc}${extra}`)
+		};
+	};
+}
+/**
+* Unwrap a FairPlay CKC that a license server returned wrapped, into the raw bytes `session.update` expects. Handles
+* the three wrapped shapes the field has converged on — an XML `<ckc>base64</ckc>` envelope and a JSON object keyed by
+* `ckc`, `CkcMessage`, or `License`, each carrying base64 — and passes anything else through untouched, so a server
+* that already returns the raw binary CKC (Mux, EZDRM) is unaffected.
+*
+* Faithful to Shaka's `commonFairPlayResponse` (`lib/drm/fairplay.js`): a response is only base64-decoded when a
+* wrapper is recognised; a bare payload is left alone. Drop it into a key system's slot:
+*
+* ```ts
+* source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseResponse: detectFairPlayCkc };
+* ```
+*/
+const detectFairPlayCkc = ((response) => {
+	const text = textOrUndefined(response)?.trim();
+	if (text === void 0) return response;
+	let payload;
+	if (text.startsWith("<ckc>") && text.endsWith("</ckc>")) payload = text.slice(5, -6);
+	else try {
+		const wrapper = JSON.parse(text);
+		payload = wrapper?.["ckc"] ?? wrapper?.["CkcMessage"] ?? wrapper?.["License"];
+	} catch {}
+	return typeof payload === "string" ? base64ToBytes(payload) : response;
+});
+/**
+* Unwrap a JSON-wrapped license into the raw bytes `session.update` expects — the shape castLabs DRMtoday returns for
+* Widevine by default, `{ "license": "<base64>" }`. Passes a non-JSON or non-string-`license` response through
+* untouched. Drop it into a key system's slot:
+*
+* ```ts
+* source.drm['com.widevine.alpha'] = { licenseUrl, headers, licenseResponse: unwrapJsonLicense };
+* ```
+*/
+const unwrapJsonLicense = ((response) => {
+	const text = textOrUndefined(response);
+	if (text === void 0) return response;
+	let license;
+	try {
+		license = JSON.parse(text)?.["license"];
+	} catch {
+		return response;
+	}
+	return typeof license === "string" ? base64ToBytes(license) : response;
+});
+//#endregion
+export { bufferSourceBytes, detectFairPlayCkc, formEncodeLicenseRequest, unwrapJsonLicense };
+
+//# sourceMappingURL=license-transforms.js.map/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/dist/dev/media/dom/license-sessions.js.map
+{"version":3,"file":"license-sessions.js","names":[],"sources":["../../../../src/media/dom/license-sessions.ts"],"sourcesContent":["/**\n * MediaKeySession lifecycle for DRM-composed engines: open a session against attached MediaKeys, exchange its license\n * with the configured server as the CDM asks, observe its key statuses, and close it when its lifetime ends.\n *\n * Everything here binds to one `AbortSignal` — the caller's lifetime — and reports through a callback, so it reads no\n * signals and imports nothing from the behavior layer; `exchangeLicenses` decides which sessions to open and when. Kept\n * apart from `eme.ts`, which is stateless: a session carries state (its listeners, its last-seen key statuses) for as\n * long as it lives. `fetchLicense` is the license twin of `eme.ts`'s `fetchServerCertificate`; it lives here, beside\n * its one caller, and because `exchangeLicenses`' tests mock `fetchDrm` at the `eme` boundary that this module\n * crosses.\n */\nimport { listen } from '@videojs/utils/dom';\n\nimport { type DrmSystemConfig, type KeySystemModule, resolveDrmCredentials, resolveDrmHeaders } from '../drm';\nimport {\n  SVTA_BAD_LICENSE_REQUEST,\n  SVTA_DRM_SESSION_ERROR,\n  SVTA_INSUFFICIENT_OUTPUT_PROTECTION,\n  SVTA_LICENSE_EXPIRED,\n  SVTA_LICENSE_REQUEST_GENERATION_ERROR,\n  SVTA_LICENSE_RESPONSE_REJECTED,\n  type SvtaError,\n} from '../errors';\nimport { applyLicenseRequest, applyLicenseResponse, fetchDrm } from './eme';\nimport { bufferSourceBytes } from './license-transforms';\n\n/** Where a session reports the conditions it meets; the behavior routes these onto the errors sequence. */\nexport type ReportDrmCondition = (error: SvtaError) => void;\n\n/**\n * Key statuses reported as diagnosable causes, on the SVTA codes matching each status. Only statuses that stop playback\n * report: `output-downscaled` still plays, `released` is lifecycle-normal, `usable-in-future` may resolve on its own.\n * Report-only — exclusion or renewal policy on these transitions is a downstream decision.\n */\nconst REPORTABLE_KEY_STATUS_CODES: Partial<Record<MediaKeyStatus, number>> = {\n  expired: SVTA_LICENSE_EXPIRED,\n  'output-restricted': SVTA_INSUFFICIENT_OUTPUT_PROTECTION,\n  'internal-error': SVTA_DRM_SESSION_ERROR,\n};\n\n/** A key id as lowercase hex, so the reported `data` names which key failed. */\nfunction keyIdHex(keyId: BufferSource): string {\n  return [...bufferSourceBytes(keyId)].map((byte) => byte.toString(16).padStart(2, '0')).join('');\n}\n\n/**\n * POST one license request and return the raw license. Two layers, module first: the module default shapes the wire\n * protocol (PlayReady's envelope unwrap, the octet-stream default) over the configured headers and credentials, then\n * the per-source override decorates the result — an auth header, a minted token — without re-implementing that shaping.\n * Rejects on any failure, shaping included, for the caller to report as a bad license request.\n */\nexport async function fetchLicense(\n  module_: KeySystemModule | undefined,\n  entry: DrmSystemConfig,\n  licenseUrl: string,\n  message: BufferSource,\n  signal: AbortSignal\n): Promise<Uint8Array<ArrayBuffer>> {\n  const shaped = await applyLicenseRequest(module_, {\n    url: licenseUrl,\n    method: 'POST',\n    headers: { ...resolveDrmHeaders(entry.headers) },\n    body: message,\n    credentials: resolveDrmCredentials(entry.credentials),\n  });\n  const request = entry.licenseRequest ? await entry.licenseRequest(shaped) : shaped;\n\n  return fetchDrm(request, signal);\n}\n\n/**\n * Unwrap a raw license for the CDM, in the same order as the way out: the module default unwraps its protocol, then the\n * per-source override unwraps any deployment envelope. Rejects for the caller to report as a rejected response.\n */\nexport async function unwrapLicense(\n  module_: KeySystemModule | undefined,\n  entry: DrmSystemConfig,\n  license: Uint8Array<ArrayBuffer>\n): Promise<Uint8Array<ArrayBuffer>> {\n  const unwrapped = await applyLicenseResponse(module_, license);\n\n  return entry.licenseResponse ? await entry.licenseResponse(unwrapped) : unwrapped;\n}\n\n/**\n * Observe a session's key statuses after licensing, report-only. A key turning expired / output-restricted /\n * internal-error otherwise presents as a black frame or stall with an empty errors sequence (HDCP downgrade,\n * long-session expiry). Tracked per key id because the CDM re-fires `keystatuschange` for unrelated reasons: an\n * unchanged status is not a new observation, while recovery then re-failure is.\n */\nexport function observeKeyStatuses(\n  session: MediaKeySession,\n  keySystem: string,\n  report: ReportDrmCondition,\n  signal: AbortSignal\n): void {\n  const lastStatuses = new Map<string, MediaKeyStatus>();\n\n  listen(\n    session,\n    'keystatuschange',\n    () => {\n      session.keyStatuses.forEach((status, rawKeyId) => {\n        const keyId = keyIdHex(rawKeyId);\n        const previous = lastStatuses.get(keyId);\n\n        lastStatuses.set(keyId, status);\n\n        const code = REPORTABLE_KEY_STATUS_CODES[status];\n        if (status === previous || code === undefined) return;\n\n        report({ code, data: { keySystem, status, keyId } });\n      });\n    },\n    { signal }\n  );\n}\n\n/**\n * Open one MediaKeySession for `initData` and drive it for its lifetime: exchange its license on every `message` the\n * CDM raises (4004 when the request fails, 4016 when the CDM rejects the response), observe its key statuses, and\n * generate the initial request (4021 when the CDM cannot). The session closes when `signal` aborts — the abort first\n * kills in-flight fetches and these listeners, then the close — so the caller holds no session list of its own.\n */\nexport function openLicenseSession({\n  mediaKeys,\n  keySystem,\n  module: module_,\n  entry,\n  licenseUrl,\n  initDataType,\n  initData,\n  signal,\n  report,\n  onGenerateRequestError,\n}: {\n  mediaKeys: MediaKeys;\n  keySystem: string;\n  module: KeySystemModule | undefined;\n  entry: DrmSystemConfig;\n  licenseUrl: string;\n  initDataType: string;\n  initData: Uint8Array<ArrayBuffer>;\n  signal: AbortSignal;\n  report: ReportDrmCondition;\n  /**\n   * Takes ownership of a `generateRequest` rejection instead of it being reported, for a caller holding a fallback that\n   * may still succeed. It reports for itself when it cannot recover — otherwise a recovered source would carry a 4021\n   * describing an attempt that no longer decides anything.\n   */\n  onGenerateRequestError?: (error: unknown) => void;\n}): MediaKeySession {\n  const session = mediaKeys.createSession();\n\n  const exchange = async (message: BufferSource) => {\n    let license: Uint8Array<ArrayBuffer>;\n\n    try {\n      license = await fetchLicense(module_, entry, licenseUrl, message, signal);\n    } catch (error) {\n      if (signal.aborted) return;\n\n      report({ code: SVTA_BAD_LICENSE_REQUEST, data: { keySystem, reason: String(error) } });\n      return;\n    }\n\n    // A response can land as its fetch is aborted.\n    if (signal.aborted) return;\n\n    try {\n      const unwrapped = await unwrapLicense(module_, entry, license);\n\n      if (signal.aborted) return;\n\n      await session.update(unwrapped);\n    } catch (error) {\n      if (signal.aborted) return;\n\n      report({ code: SVTA_LICENSE_RESPONSE_REJECTED, data: { keySystem, reason: String(error) } });\n    }\n  };\n\n  listen(session, 'message', (event) => void exchange((event as MediaKeyMessageEvent).message), { signal });\n  observeKeyStatuses(session, keySystem, report, signal);\n  signal.addEventListener(\n    'abort',\n    () => {\n      session.close().catch(() => {});\n    },\n    { once: true }\n  );\n\n  session.generateRequest(initDataType, initData).catch((error) => {\n    if (signal.aborted) return;\n\n    if (onGenerateRequestError) {\n      onGenerateRequestError(error);\n      return;\n    }\n\n    report({ code: SVTA_LICENSE_REQUEST_GENERATION_ERROR, data: { keySystem, reason: String(error) } });\n  });\n\n  return session;\n}\n\n/** Narrows what {@link listenForEncryptedInitData} serves. */\nexport interface EncryptedInitDataOptions {\n  /**\n   * Skip init data byte-identical to something already served. Defaults to `true`, which is what the MSE path needs:\n   * demuxed audio and video both fire `encrypted` for the same key.\n   *\n   * `false` for the AirPlay path, where a repeat is a second genuine request rather than an echo — the receiver proxies\n   * its own SPC through the sender's CDM on connect and again on disconnect, and dropping the second one strands the\n   * session.\n   */\n  dedupe?: boolean;\n  /** Serve only these init-data types. Every type when omitted. */\n  initDataTypes?: readonly string[];\n}\n\n/**\n * The event-driven path for keys without inline init data (FairPlay `skd://`): protection surfaces only once an\n * appended init segment fires `encrypted` (`sinf` on the MSE path, `skd` from an AirPlay receiver). Listens until\n * `signal` aborts.\n */\nexport function listenForEncryptedInitData(\n  mediaElement: HTMLMediaElement,\n  onInitData: (initDataType: string, initData: Uint8Array<ArrayBuffer>) => void,\n  signal: AbortSignal,\n  { dedupe = true, initDataTypes }: EncryptedInitDataOptions = {}\n): void {\n  const seen: Uint8Array[] = [];\n\n  listen(\n    mediaElement,\n    'encrypted',\n    (event) => {\n      const { initDataType, initData } = event as MediaEncryptedEvent;\n      if (!initData) return;\n\n      if (initDataTypes && !initDataTypes.includes(initDataType)) return;\n\n      const bytes = new Uint8Array(initData);\n\n      if (dedupe) {\n        if (seen.some((prior) => prior.length === bytes.length && prior.every((byte, i) => byte === bytes[i]))) return;\n\n        seen.push(bytes);\n      }\n\n      onInitData(initDataType, bytes);\n    },\n    { signal }\n  );\n}\n"],"mappings":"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"}/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/dist/dev/media/dom/license-sessions.js
+import { bufferSourceBytes } from "./license-transforms.js";
+import { SVTA_BAD_LICENSE_REQUEST, SVTA_DRM_SESSION_ERROR, SVTA_INSUFFICIENT_OUTPUT_PROTECTION, SVTA_LICENSE_EXPIRED, SVTA_LICENSE_REQUEST_GENERATION_ERROR, SVTA_LICENSE_RESPONSE_REJECTED } from "../errors.js";
+import { resolveDrmCredentials, resolveDrmHeaders } from "../drm.js";
+import { applyLicenseRequest, applyLicenseResponse, fetchDrm } from "./eme.js";
+import { listen } from "@videojs/utils/dom";
+//#region src/media/dom/license-sessions.ts
+/**
+* MediaKeySession lifecycle for DRM-composed engines: open a session against attached MediaKeys, exchange its license
+* with the configured server as the CDM asks, observe its key statuses, and close it when its lifetime ends.
+*
+* Everything here binds to one `AbortSignal` — the caller's lifetime — and reports through a callback, so it reads no
+* signals and imports nothing from the behavior layer; `exchangeLicenses` decides which sessions to open and when. Kept
+* apart from `eme.ts`, which is stateless: a session carries state (its listeners, its last-seen key statuses) for as
+* long as it lives. `fetchLicense` is the license twin of `eme.ts`'s `fetchServerCertificate`; it lives here, beside
+* its one caller, and because `exchangeLicenses`' tests mock `fetchDrm` at the `eme` boundary that this module
+* crosses.
+*/
+/**
+* Key statuses reported as diagnosable causes, on the SVTA codes matching each status. Only statuses that stop playback
+* report: `output-downscaled` still plays, `released` is lifecycle-normal, `usable-in-future` may resolve on its own.
+* Report-only — exclusion or renewal policy on these transitions is a downstream decision.
+*/
+const REPORTABLE_KEY_STATUS_CODES = {
+	expired: SVTA_LICENSE_EXPIRED,
+	"output-restricted": SVTA_INSUFFICIENT_OUTPUT_PROTECTION,
+	"internal-error": SVTA_DRM_SESSION_ERROR
+};
+/** A key id as lowercase hex, so the reported `data` names which key failed. */
+function keyIdHex(keyId) {
+	return [...bufferSourceBytes(keyId)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+/**
+* POST one license request and return the raw license. Two layers, module first: the module default shapes the wire
+* protocol (PlayReady's envelope unwrap, the octet-stream default) over the configured headers and credentials, then
+* the per-source override decorates the result — an auth header, a minted token — without re-implementing that shaping.
+* Rejects on any failure, shaping included, for the caller to report as a bad license request.
+*/
+async function fetchLicense(module_, entry, licenseUrl, message, signal) {
+	const shaped = await applyLicenseRequest(module_, {
+		url: licenseUrl,
+		method: "POST",
+		headers: { ...resolveDrmHeaders(entry.headers) },
+		body: message,
+		credentials: resolveDrmCredentials(entry.credentials)
+	});
+	const request = entry.licenseRequest ? await entry.licenseRequest(shaped) : shaped;
+	return fetchDrm(request, signal);
+}
+/**
+* Unwrap a raw license for the CDM, in the same order as the way out: the module default unwraps its protocol, then the
+* per-source override unwraps any deployment envelope. Rejects for the caller to report as a rejected response.
+*/
+async function unwrapLicense(module_, entry, license) {
+	const unwrapped = await applyLicenseResponse(module_, license);
+	return entry.licenseResponse ? await entry.licenseResponse(unwrapped) : unwrapped;
+}
+/**
+* Observe a session's key statuses after licensing, report-only. A key turning expired / output-restricted /
+* internal-error otherwise presents as a black frame or stall with an empty errors sequence (HDCP downgrade,
+* long-session expiry). Tracked per key id because the CDM re-fires `keystatuschange` for unrelated reasons: an
+* unchanged status is not a new observation, while recovery then re-failure is.
+*/
+function observeKeyStatuses(session, keySystem, report, signal) {
+	const lastStatuses = /* @__PURE__ */ new Map();
+	listen(session, "keystatuschange", () => {
+		session.keyStatuses.forEach((status, rawKeyId) => {
+			const keyId = keyIdHex(rawKeyId);
+			const previous = lastStatuses.get(keyId);
+			lastStatuses.set(keyId, status);
+			const code = REPORTABLE_KEY_STATUS_CODES[status];
+			if (status === previous || code === void 0) return;
+			report({
+				code,
+				data: {
+					keySystem,
+					status,
+					keyId
+				}
+			});
+		});
+	}, { signal });
+}
+/**
+* Open one MediaKeySession for `initData` and drive it for its lifetime: exchange its license on every `message` the
+* CDM raises (4004 when the request fails, 4016 when the CDM rejects the response), observe its key statuses, and
+* generate the initial request (4021 when the CDM cannot). The session closes when `signal` aborts — the abort first
+* kills in-flight fetches and these listeners, then the close — so the caller holds no session list of its own.
+*/
+function openLicenseSession({ mediaKeys, keySystem, module: module_, entry, licenseUrl, initDataType, initData, signal, report, onGenerateRequestError }) {
+	const session = mediaKeys.createSession();
+	const exchange = async (message) => {
+		let license;
+		try {
+			license = await fetchLicense(module_, entry, licenseUrl, message, signal);
+		} catch (error) {
+			if (signal.aborted) return;
+			report({
+				code: SVTA_BAD_LICENSE_REQUEST,
+				data: {
+					keySystem,
+					reason: String(error)
+				}
+			});
+			return;
+		}
+		if (signal.aborted) return;
+		try {
+			const unwrapped = await unwrapLicense(module_, entry, license);
+			if (signal.aborted) return;
+			await session.update(unwrapped);
+		} catch (error) {
+			if (signal.aborted) return;
+			report({
+				code: SVTA_LICENSE_RESPONSE_REJECTED,
+				data: {
+					keySystem,
+					reason: String(error)
+				}
+			});
+		}
+	};
+	listen(session, "message", (event) => void exchange(event.message), { signal });
+	observeKeyStatuses(session, keySystem, report, signal);
+	signal.addEventListener("abort", () => {
+		session.close().catch(() => {});
+	}, { once: true });
+	session.generateRequest(initDataType, initData).catch((error) => {
+		if (signal.aborted) return;
+		if (onGenerateRequestError) {
+			onGenerateRequestError(error);
+			return;
+		}
+		report({
+			code: SVTA_LICENSE_REQUEST_GENERATION_ERROR,
+			data: {
+				keySystem,
+				reason: String(error)
+			}
+		});
+	});
+	return session;
+}
+/**
+* The event-driven path for keys without inline init data (FairPlay `skd://`): protection surfaces only once an
+* appended init segment fires `encrypted` (`sinf` on the MSE path, `skd` from an AirPlay receiver). Listens until
+* `signal` aborts.
+*/
+function listenForEncryptedInitData(mediaElement, onInitData, signal, { dedupe = true, initDataTypes } = {}) {
+	const seen = [];
+	listen(mediaElement, "encrypted", (event) => {
+		const { initDataType, initData } = event;
+		if (!initData) return;
+		if (initDataTypes && !initDataTypes.includes(initDataType)) return;
+		const bytes = new Uint8Array(initData);
+		if (dedupe) {
+			if (seen.some((prior) => prior.length === bytes.length && prior.every((byte, i) => byte === bytes[i]))) return;
+			seen.push(bytes);
+		}
+		onInitData(initDataType, bytes);
+	}, { signal });
+}
+//#endregion
+export { fetchLicense, listenForEncryptedInitData, observeKeyStatuses, openLicenseSession, unwrapLicense };
+
+//# sourceMappingURL=license-sessions.js.map/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/dist/dev/media/dom/license-transforms.d.ts
+import { DrmRequest } from "../drm.js";
+//#region src/media/dom/license-transforms.d.ts
+/** Options for {@link formEncodeLicenseRequest}. */
+export interface FormEncodeLicenseRequestOptions {
+  /**
+   * Extra form fields appended after `spc` — KeyOS's per-asset `assetId`, for example. Names and values are
+   * URL-encoded.
+   */
+  fields?: Record<string, string>;
+  /**
+   * URL-encode the base64 payload (the default, and what standard form decoding expects — a bare `+` decodes as a
+   * space). KeyOS documents that its base64 must NOT be URL-encoded; pass `false` there.
+   */
+  urlEncode?: boolean;
+}
+/**
+ * Build a {@link DrmRequestTransform} that form-encodes the CDM message — `spc=<base64>` plus any extra fields, with
+ * `Content-Type: application/x-www-form-urlencoded` — the FairPlay request dialect DRMtoday, PallyCon/DoveRunner, and
+ * BuyDRM KeyOS share, each parameterized a little differently, hence a factory rather than a value. Everything else on
+ * the request (URL, method, other headers) passes through, and a request with no body is returned untouched. Drop the
+ * result into a key system's slot:
+ *
+ * ```ts
+ * source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseRequest: formEncodeLicenseRequest() };
+ * ```
+ */
+export declare function formEncodeLicenseRequest(options?: FormEncodeLicenseRequestOptions): (request: DrmRequest) => DrmRequest;
+/**
+ * Unwrap a FairPlay CKC that a license server returned wrapped, into the raw bytes `session.update` expects. Handles
+ * the three wrapped shapes the field has converged on — an XML `<ckc>base64</ckc>` envelope and a JSON object keyed by
+ * `ckc`, `CkcMessage`, or `License`, each carrying base64 — and passes anything else through untouched, so a server
+ * that already returns the raw binary CKC (Mux, EZDRM) is unaffected.
+ *
+ * Faithful to Shaka's `commonFairPlayResponse` (`lib/drm/fairplay.js`): a response is only base64-decoded when a
+ * wrapper is recognised; a bare payload is left alone. Drop it into a key system's slot:
+ *
+ * ```ts
+ * source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseResponse: detectFairPlayCkc };
+ * ```
+ */
+export declare const detectFairPlayCkc: (response: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>;
+/**
+ * Unwrap a JSON-wrapped license into the raw bytes `session.update` expects — the shape castLabs DRMtoday returns for
+ * Widevine by default, `{ "license": "<base64>" }`. Passes a non-JSON or non-string-`license` response through
+ * untouched. Drop it into a key system's slot:
+ *
+ * ```ts
+ * source.drm['com.widevine.alpha'] = { licenseUrl, headers, licenseResponse: unwrapJsonLicense };
+ * ```
+ */
+export declare const unwrapJsonLicense: (response: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>;
+//#endregion
+//# sourceMappingURL=license-transforms.d.ts.map/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/dist/default/media/dom/license-transforms.js
+//#region src/media/dom/license-transforms.ts
+/** Decode UTF-8 bytes to text, or `undefined` when the bytes are not valid UTF-8 (i.e. already-binary payload). */
+function textOrUndefined(bytes) {
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+	} catch {
+		return;
+	}
+}
+/** BufferSource → its bytes, without copying. */
+function bufferSourceBytes(source) {
+	return source instanceof ArrayBuffer ? new Uint8Array(source) : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+}
+/** Bytes to base64 (standard alphabet). A byte-by-byte loop: an SPC runs kilobytes, past spread-argument limits. */
+function bytesToBase64(bytes) {
+	let binary = "";
+	for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+	return btoa(binary);
+}
+/** Base64 (standard alphabet) to bytes, matching the `data:`-URI decode in `key-systems.ts`. */
+function base64ToBytes(base64) {
+	const binary = atob(base64);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+/**
+* Build a {@link DrmRequestTransform} that form-encodes the CDM message — `spc=<base64>` plus any extra fields, with
+* `Content-Type: application/x-www-form-urlencoded` — the FairPlay request dialect DRMtoday, PallyCon/DoveRunner, and
+* BuyDRM KeyOS share, each parameterized a little differently, hence a factory rather than a value. Everything else on
+* the request (URL, method, other headers) passes through, and a request with no body is returned untouched. Drop the
+* result into a key system's slot:
+*
+* ```ts
+* source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseRequest: formEncodeLicenseRequest() };
+* ```
+*/
+function formEncodeLicenseRequest(options = {}) {
+	const { fields = {}, urlEncode = true } = options;
+	return (request) => {
+		if (request.body === null) return request;
+		const base64 = bytesToBase64(bufferSourceBytes(request.body));
+		const spc = urlEncode ? encodeURIComponent(base64) : base64;
+		const extra = Object.entries(fields).map(([name, value]) => `&${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("");
+		return {
+			...request,
+			headers: {
+				...request.headers,
+				"Content-Type": "application/x-www-form-urlencoded"
+			},
+			body: new TextEncoder().encode(`spc=${spc}${extra}`)
+		};
+	};
+}
+/**
+* Unwrap a FairPlay CKC that a license server returned wrapped, into the raw bytes `session.update` expects. Handles
+* the three wrapped shapes the field has converged on — an XML `<ckc>base64</ckc>` envelope and a JSON object keyed by
+* `ckc`, `CkcMessage`, or `License`, each carrying base64 — and passes anything else through untouched, so a server
+* that already returns the raw binary CKC (Mux, EZDRM) is unaffected.
+*
+* Faithful to Shaka's `commonFairPlayResponse` (`lib/drm/fairplay.js`): a response is only base64-decoded when a
+* wrapper is recognised; a bare payload is left alone. Drop it into a key system's slot:
+*
+* ```ts
+* source.drm['com.apple.fps'] = { licenseUrl, serverCertificateUrl, licenseResponse: detectFairPlayCkc };
+* ```
+*/
+const detectFairPlayCkc = ((response) => {
+	const text = textOrUndefined(response)?.trim();
+	if (text === void 0) return response;
+	let payload;
+	if (text.startsWith("<ckc>") && text.endsWith("</ckc>")) payload = text.slice(5, -6);
+	else try {
+		const wrapper = JSON.parse(text);
+		payload = wrapper?.["ckc"] ?? wrapper?.["CkcMessage"] ?? wrapper?.["License"];
+	} catch {}
+	return typeof payload === "string" ? base64ToBytes(payload) : response;
+});
+/**
+* Unwrap a JSON-wrapped license into the raw bytes `session.update` expects — the shape castLabs DRMtoday returns for
+* Widevine by default, `{ "license": "<base64>" }`. Passes a non-JSON or non-string-`license` response through
+* untouched. Drop it into a key system's slot:
+*
+* ```ts
+* source.drm['com.widevine.alpha'] = { licenseUrl, headers, licenseResponse: unwrapJsonLicense };
+* ```
+*/
+const unwrapJsonLicense = ((response) => {
+	const text = textOrUndefined(response);
+	if (text === void 0) return response;
+	let license;
+	try {
+		license = JSON.parse(text)?.["license"];
+	} catch {
+		return response;
+	}
+	return typeof license === "string" ? base64ToBytes(license) : response;
+});
+//#endregion
+export { bufferSourceBytes, detectFairPlayCkc, formEncodeLicenseRequest, unwrapJsonLicense };
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/spf/dist/default/media/dom/license-sessions.js
+import { bufferSourceBytes } from "./license-transforms.js";
+import { SVTA_BAD_LICENSE_REQUEST, SVTA_DRM_SESSION_ERROR, SVTA_INSUFFICIENT_OUTPUT_PROTECTION, SVTA_LICENSE_EXPIRED, SVTA_LICENSE_REQUEST_GENERATION_ERROR, SVTA_LICENSE_RESPONSE_REJECTED } from "../errors.js";
+import { resolveDrmCredentials, resolveDrmHeaders } from "../drm.js";
+import { applyLicenseRequest, applyLicenseResponse, fetchDrm } from "./eme.js";
+import { listen } from "@videojs/utils/dom";
+//#region src/media/dom/license-sessions.ts
+/**
+* MediaKeySession lifecycle for DRM-composed engines: open a session against attached MediaKeys, exchange its license
+* with the configured server as the CDM asks, observe its key statuses, and close it when its lifetime ends.
+*
+* Everything here binds to one `AbortSignal` — the caller's lifetime — and reports through a callback, so it reads no
+* signals and imports nothing from the behavior layer; `exchangeLicenses` decides which sessions to open and when. Kept
+* apart from `eme.ts`, which is stateless: a session carries state (its listeners, its last-seen key statuses) for as
+* long as it lives. `fetchLicense` is the license twin of `eme.ts`'s `fetchServerCertificate`; it lives here, beside
+* its one caller, and because `exchangeLicenses`' tests mock `fetchDrm` at the `eme` boundary that this module
+* crosses.
+*/
+/**
+* Key statuses reported as diagnosable causes, on the SVTA codes matching each status. Only statuses that stop playback
+* report: `output-downscaled` still plays, `released` is lifecycle-normal, `usable-in-future` may resolve on its own.
+* Report-only — exclusion or renewal policy on these transitions is a downstream decision.
+*/
+const REPORTABLE_KEY_STATUS_CODES = {
+	expired: SVTA_LICENSE_EXPIRED,
+	"output-restricted": SVTA_INSUFFICIENT_OUTPUT_PROTECTION,
+	"internal-error": SVTA_DRM_SESSION_ERROR
+};
+/** A key id as lowercase hex, so the reported `data` names which key failed. */
+function keyIdHex(keyId) {
+	return [...bufferSourceBytes(keyId)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+/**
+* POST one license request and return the raw license. Two layers, module first: the module default shapes the wire
+* protocol (PlayReady's envelope unwrap, the octet-stream default) over the configured headers and credentials, then
+* the per-source override decorates the result — an auth header, a minted token — without re-implementing that shaping.
+* Rejects on any failure, shaping included, for the caller to report as a bad license request.
+*/
+async function fetchLicense(module_, entry, licenseUrl, message, signal) {
+	const shaped = await applyLicenseRequest(module_, {
+		url: licenseUrl,
+		method: "POST",
+		headers: { ...resolveDrmHeaders(entry.headers) },
+		body: message,
+		credentials: resolveDrmCredentials(entry.credentials)
+	});
+	const request = entry.licenseRequest ? await entry.licenseRequest(shaped) : shaped;
+	return fetchDrm(request, signal);
+}
+/**
+* Unwrap a raw license for the CDM, in the same order as the way out: the module default unwraps its protocol, then the
+* per-source override unwraps any deployment envelope. Rejects for the caller to report as a rejected response.
+*/
+async function unwrapLicense(module_, entry, license) {
+	const unwrapped = await applyLicenseResponse(module_, license);
+	return entry.licenseResponse ? await entry.licenseResponse(unwrapped) : unwrapped;
+}
+/**
+* Observe a session's key statuses after licensing, report-only. A key turning expired / output-restricted /
+* internal-error otherwise presents as a black frame or stall with an empty errors sequence (HDCP downgrade,
+* long-session expiry). Tracked per key id because the CDM re-fires `keystatuschange` for unrelated reasons: an
+* unchanged status is not a new observation, while recovery then re-failure is.
+*/
+function observeKeyStatuses(session, keySystem, report, signal) {
+	const lastStatuses = /* @__PURE__ */ new Map();
+	listen(session, "keystatuschange", () => {
+		session.keyStatuses.forEach((status, rawKeyId) => {
+			const keyId = keyIdHex(rawKeyId);
+			const previous = lastStatuses.get(keyId);
+			lastStatuses.set(keyId, status);
+			const code = REPORTABLE_KEY_STATUS_CODES[status];
+			if (status === previous || code === void 0) return;
+			report({
+				code,
+				data: {
+					keySystem,
+					status,
+					keyId
+				}
+			});
+		});
+	}, { signal });
+}
+/**
+* Open one MediaKeySession for `initData` and drive it for its lifetime: exchange its license on every `message` the
+* CDM raises (4004 when the request fails, 4016 when the CDM rejects the response), observe its key statuses, and
+* generate the initial request (4021 when the CDM cannot). The session closes when `signal` aborts — the abort first
+* kills in-flight fetches and these listeners, then the close — so the caller holds no session list of its own.
+*/
+function openLicenseSession({ mediaKeys, keySystem, module: module_, entry, licenseUrl, initDataType, initData, signal, report, onGenerateRequestError }) {
+	const session = mediaKeys.createSession();
+	const exchange = async (message) => {
+		let license;
+		try {
+			license = await fetchLicense(module_, entry, licenseUrl, message, signal);
+		} catch (error) {
+			if (signal.aborted) return;
+			report({
+				code: SVTA_BAD_LICENSE_REQUEST,
+				data: {
+					keySystem,
+					reason: String(error)
+				}
+			});
+			return;
+		}
+		if (signal.aborted) return;
+		try {
+			const unwrapped = await unwrapLicense(module_, entry, license);
+			if (signal.aborted) return;
+			await session.update(unwrapped);
+		} catch (error) {
+			if (signal.aborted) return;
+			report({
+				code: SVTA_LICENSE_RESPONSE_REJECTED,
+				data: {
+					keySystem,
+					reason: String(error)
+				}
+			});
+		}
+	};
+	listen(session, "message", (event) => void exchange(event.message), { signal });
+	observeKeyStatuses(session, keySystem, report, signal);
+	signal.addEventListener("abort", () => {
+		session.close().catch(() => {});
+	}, { once: true });
+	session.generateRequest(initDataType, initData).catch((error) => {
+		if (signal.aborted) return;
+		if (onGenerateRequestError) {
+			onGenerateRequestError(error);
+			return;
+		}
+		report({
+			code: SVTA_LICENSE_REQUEST_GENERATION_ERROR,
+			data: {
+				keySystem,
+				reason: String(error)
+			}
+		});
+	});
+	return session;
+}
+/**
+* The event-driven path for keys without inline init data (FairPlay `skd://`): protection surfaces only once an
+* appended init segment fires `encrypted` (`sinf` on the MSE path, `skd` from an AirPlay receiver). Listens until
+* `signal` aborts.
+*/
+function listenForEncryptedInitData(mediaElement, onInitData, signal, { dedupe = true, initDataTypes } = {}) {
+	const seen = [];
+	listen(mediaElement, "encrypted", (event) => {
+		const { initDataType, initData } = event;
+		if (!initData) return;
+		if (initDataTypes && !initDataTypes.includes(initDataType)) return;
+		const bytes = new Uint8Array(initData);
+		if (dedupe) {
+			if (seen.some((prior) => prior.length === bytes.length && prior.every((byte, i) => byte === bytes[i]))) return;
+			seen.push(bytes);
+		}
+		onInitData(initDataType, bytes);
+	}, { signal });
+}
+//#endregion
+export { fetchLicense, listenForEncryptedInitData, observeKeyStatuses, openLicenseSession, unwrapLicense };
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/native-hls-video/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/utils/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/html/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/element/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/media/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/store/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+/tmp/tmp.f5q9LqOHvY/node_modules/@videojs/core/LICENSE
+   Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.

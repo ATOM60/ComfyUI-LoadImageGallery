@@ -1,5 +1,6 @@
 import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
+import { prepareGpuPlayer, mountGpuPlayer } from "./zzzzzzzzzz_output_gpu_cpu_style_player.js";
 
 const EXT_NAME = "Comfy.ImageGallery.OutputVideoGallery";
 const STYLE_ID = "comfy-image-gallery-output-video-style";
@@ -412,11 +413,11 @@ app.registerExtension({
             function releaseInlinePlayer(path) {
                 const entry = state.players.get(path);
                 if (!entry) return;
+                state.players.delete(path);
                 traceGpuPlayer("release", { path });
+                entry.player?.dispose();
                 try { entry.video.pause(); } catch (_) {}
-                try { entry.video.__cigNativeFsCleanup?.(); } catch (_) {}
                 try { entry.video.removeAttribute("src"); entry.video.load(); } catch (_) {}
-                try { entry.video.__cigGpuCleanup?.(); } catch (_) {}
                 entry.video.remove();
                 if (entry.playBtn?.isConnected) entry.playBtn.style.display = "";
                 if (entry.img?.isConnected) entry.img.style.removeProperty("display");
@@ -451,7 +452,9 @@ app.registerExtension({
                     entry.fallback?.style.setProperty('display', 'none');
                     entry.playBtn?.style.setProperty('display', 'none');
                     state.players.set(path, entry);
-                    holder.appendChild(entry.video.__cigGpuPlayer || entry.video);
+                    const playerRoot = entry.player?.root || entry.video;
+                    if (holder.moveBefore && playerRoot.isConnected) holder.moveBefore(playerRoot, null);
+                    else holder.appendChild(playerRoot);
                 }
                 const video = entry.video;
                 video.dataset.cigCurrentPath = path;
@@ -480,6 +483,7 @@ app.registerExtension({
             }
 
             async function activateInlinePlayer(card, item, playBtn) {
+                const request = state.gpuRequest = (state.gpuRequest || 0) + 1;
                 const existing = state.players.get(item.path);
                 if (existing) {
                     existing.lastUsed = performance.now();
@@ -487,6 +491,8 @@ app.registerExtension({
                     else existing.video.pause();
                     return;
                 }
+                const videojs = await prepareGpuPlayer();
+                if (request !== state.gpuRequest || !card.isConnected || !state.modal?.contains(card) || state.modal.dataset.ovgCpuMode === "1") return;
                 evictIfNeeded(item.path);
                 pauseOtherPlayers(item.path);
                 const holder = card.querySelector(".ovg-thumb");
@@ -494,7 +500,7 @@ app.registerExtension({
                 const fallback = holder.querySelector(".ovg-thumb-fallback");
                 const video = document.createElement("video");
                 video.className = "ovg-inline-video";
-                video.controls = true;
+                video.controls = false;
                 video.preload = "metadata";
                 video.playsInline = true;
                 video.poster = thumbUrl(item.path, item.mtime);
@@ -505,6 +511,24 @@ app.registerExtension({
                 holder.prepend(video);
                 const entry = { path:item.path, item, card, holder, img, fallback, playBtn, video, lastUsed:performance.now() };
                 state.players.set(item.path, entry);
+                video.dataset.cigCurrentPath = item.path;
+                const playback = () => ({path: video.dataset.cigCurrentPath, rate:video.playbackRate, volume:video.volume, muted:video.muted, currentTime:video.currentTime});
+                entry.player = mountGpuPlayer(video, {videojs,
+                    onFullscreenExit: () => restoreFullscreenPlayer(entry, playback()),
+                    navigate: dir => {
+                        const cards = [...state.modal.querySelectorAll(".ovg-grid > .ovg-card[data-path]")];
+                        const paths = cards.map(c=>c.dataset.path);
+                        const index = paths.indexOf(video.dataset.cigCurrentPath);
+                        if (index < 0 || paths.length < 2) return;
+                        const target = state.videos.find(v=>v.path===paths[(index+dir+paths.length)%paths.length]);
+                        if (!target) return;
+                        video.dataset.cigCurrentPath = target.path;
+                        video.poster = thumbUrl(target.path,target.mtime);
+                        video.src = videoUrl(target.path,target.mtime);
+                        video.play()?.catch(()=>{});
+                        if (!document.fullscreenElement && !document.webkitFullscreenElement) restoreFullscreenPlayer(entry, {...playback(),currentTime:0});
+                    }
+                });
                 video.addEventListener("play", () => {
                     entry.lastUsed = performance.now();
                     pauseOtherPlayers(entry.path);
@@ -521,6 +545,7 @@ app.registerExtension({
                 video.addEventListener("click", e => e.stopPropagation());
                 video.addEventListener("dblclick", e => e.stopPropagation());
                 video.addEventListener("error", () => {
+                    if (state.players.get(entry.path) !== entry) return;
                     traceGpuPlayer("error", { path:entry.path, code:video.error?.code || 0, message:String(video.error?.message || "") });
                     releaseInlinePlayer(entry.path);
                     toast(t.videoError(entry.item.name), "error");
@@ -710,6 +735,7 @@ app.registerExtension({
 
             function renderGrid() {
                 if (!state.modal) return;
+                state.gpuRequest = (state.gpuRequest || 0) + 1;
                 releaseAllPlayers();
                 cancelAllThumbs();
                 const grid = state.modal.querySelector(".ovg-grid");
@@ -739,14 +765,14 @@ app.registerExtension({
                     playBtn.addEventListener("click", async e => { e.preventDefault(); e.stopPropagation(); try { await activateInlinePlayer(card,item,playBtn); } catch (err) { toast(err.message || String(err),"error"); } });
                     let clickTimer = null;
                     card.addEventListener("click", e => {
-                        if (e.target.closest("button") || e.target.closest("video")) return;
+                        if (e.target.closest("button,video,.cig-vjs10")) return;
                         if (performance.now() < state.dragSuppressUntil || e.detail !== 1) return;
                         state.modal?.querySelectorAll(".ovg-keynav-focus").forEach(el => el.classList.remove("ovg-keynav-focus"));
                         card.focus({preventScroll:true});
                         clickTimer = setTimeout(() => toggleMarked(item.path), 180);
                     });
                     card.addEventListener("dblclick", async e => {
-                        if (e.target.closest("button") || e.target.closest("video")) return;
+                        if (e.target.closest("button,video,.cig-vjs10")) return;
                         if (clickTimer) clearTimeout(clickTimer);
                         e.preventDefault();
                         try { await activateInlinePlayer(card,item,playBtn); } catch (err) { toast(err.message || String(err),"error"); }
@@ -853,7 +879,7 @@ app.registerExtension({
                         const wr=wrap.getBoundingClientRect(),pad=Math.max(900,wr.height*1.5);
                         for (const [path,entry] of [...state.players.entries()]) {
                             if (!entry.card.isConnected) { releaseInlinePlayer(path); continue; }
-                            if (!entry.video.paused || entry.video.dataset.cigNativeFullscreen === '1') continue;
+                            if (!entry.video.paused || entry.player?.surface === document.fullscreenElement) continue;
                             const r=entry.card.getBoundingClientRect();
                             if (r.bottom < wr.top-pad || r.top > wr.bottom+pad) releaseInlinePlayer(path);
                         }
@@ -877,6 +903,7 @@ app.registerExtension({
             }
 
             function closeModal() {
+                state.gpuRequest = (state.gpuRequest || 0) + 1;
                 closeMenu(); releaseAllPlayers();
                 cancelAllThumbs();
                 state.thumbBlobs.clear();
@@ -906,6 +933,7 @@ app.registerExtension({
                         <div class="ovg-grid-wrap"><div class="ovg-grid"></div></div>
                     </div>`;
                 document.body.appendChild(modal); state.modal=modal;
+                void prepareGpuPlayer();
                 modal.querySelector(".ovg-sort").value=state.sort;
                 modal.querySelector(".ovg-search").value=state.search;
                 modal.querySelector(".ovg-close").onclick=closeModal;
@@ -920,8 +948,8 @@ app.registerExtension({
                 setupRectangleSelection(modal); setupPlayerEvictionOnScroll(modal); updateCount();
                 state.escapeHandler=async e=>{
                     if(state.modal!==modal)return;
-                    if(e.key==="Escape"){closeModal();return;}
                     if(document.fullscreenElement||document.webkitFullscreenElement)return;
+                    if(e.key==="Escape"){closeModal();return;}
 
                     const active=document.activeElement;
                     if(!active?.classList?.contains("ovg-card")||!modal.contains(active))return;
