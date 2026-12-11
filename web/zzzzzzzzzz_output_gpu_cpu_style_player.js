@@ -34,6 +34,9 @@ function ensureStyles() {
 .cig-vjs-surface:hover .cig-vjs-controls{pointer-events:auto}
 .cig-vjs-row{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:nowrap}
 .cig-vjs-row > *{align-self:center;margin-block:0}
+.cig-vjs10 .cig-vjs-row{width:100%;box-sizing:border-box;direction:ltr}
+.cig-vjs10 .cig-vjs-row > media-fullscreen-button{order:90!important}
+.cig-vjs10 .cig-vjs-row > .cig-vjs-next{order:100!important;margin-inline-end:0!important}
 .cig-vjs10:not(:fullscreen):not(:has(:fullscreen)) .cig-vjs-full-only{display:none!important}
 .cig-vjs-row button,.cig-vjs-row media-play-button,.cig-vjs-row media-mute-button,.cig-vjs-row media-fullscreen-button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:30px;min-width:24px;min-height:30px;flex:0 0 28px;border:0;background:transparent;color:#fff;cursor:pointer;font:15px/1 Arial,sans-serif;padding:0;margin:0;box-sizing:border-box;vertical-align:middle}
 .cig-vjs-row button svg,.cig-vjs-row media-play-button svg{display:block;width:18px;height:18px;flex:none;fill:currentColor}
@@ -75,7 +78,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     }else{row=document.createElement("div");row.className="cig-vjs-fallback";surface.append(row);}
     const prev=button(T.prev,"⏮",()=>navigate(-1),signal),next=button(T.next,"⏭",()=>navigate(1),signal);
     prev.classList.add("cig-vjs-full-only");
-    next.classList.add("cig-vjs-full-only");
+    next.classList.add("cig-vjs-full-only","cig-vjs-next");
     prev.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h3v14H5zM19 5 9 12l10 7z"/></svg>';
     next.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h3v14h-3zM5 5l10 7-10 7z"/></svg>';
     const rate=document.createElement("select");rate.classList.add("cig-vjs-full-only");rate.title=T.rate;rate.setAttribute("aria-label",T.rate);
