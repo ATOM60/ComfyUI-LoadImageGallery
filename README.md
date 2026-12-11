@@ -199,6 +199,8 @@ git clone https://github.com/ATOM60/ComfyUI-LoadImageGallery.git
 
 Restart ComfyUI.
 
+The Video.js 10.8.0 GPU player is already bundled in this repository (`web/vendor/videojs10.mjs`). No separate Node.js, npm or Video.js installation is required. The player loads locally without a CDN and is updated together with the node via Git. FFmpeg is still used for thumbnails, CPU playback and video compatibility.
+
 Node name: **Liber Load Image from Gallery and Output Gallery**.
 
 ## Updating
