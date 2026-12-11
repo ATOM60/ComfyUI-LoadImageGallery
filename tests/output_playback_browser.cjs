@@ -79,28 +79,27 @@ const modules = [
         const checks=[];
         await openGallery(); await play('a.webm');
         const player=page.locator('.cig-vjs10');
-        await player.hover();
-        await player.locator('select').selectOption('1.25');
-        await page.waitForFunction(()=>document.querySelector('.cig-vjs10 video').playbackRate===1.25);
         await page.evaluate(()=>window.originVideo=document.querySelector('.cig-vjs10 video'));
         assert.equal(await page.locator('.cig-vjs10 video').count(),1);
         assert.equal(await page.evaluate(()=>!!customElements.get('media-time-slider')),true);
-        checks.push({videojs:true,rate:1.25,oneVideo:true});
-        // Next and previous use the visible order, including pinned favorites.
-        const nextPath=await page.evaluate(()=>{
-            const paths=[...document.querySelectorAll('.ovg-grid > .ovg-card')].map(c=>c.dataset.path);
-            return paths[(paths.indexOf('a.webm')+1)%paths.length];
-        });
-        await player.locator('.cig-vjs-row button').last().click();
-        await waitPlaying(nextPath);
-        assert.equal(await page.evaluate(()=>originVideo===document.querySelector('.cig-vjs10 video')),true);
-        assert.equal(await page.evaluate(()=>originVideo.playbackRate),1.25);
-        await player.hover(); await player.locator('.cig-vjs-row button').first().click();
-        await waitPlaying('a.webm');
-        checks.push({inlineNextPrevious:true,reusedVideo:true});
-        // Holding the video magnifies the live frame without creating another video.
+        for(const width of [120,180,320]){
+            await page.locator('.ovg-size').evaluate((el,width)=>{el.value=String(width);el.dispatchEvent(new Event('input',{bubbles:true}));},width);
+            await play('a.webm');
+            await player.hover();
+            const layout=await player.evaluate(root=>{
+                const row=root.querySelector('.cig-vjs-row'), rect=row.getBoundingClientRect();
+                const items=[...row.children].filter(el=>getComputedStyle(el).display!=='none').map(el=>el.getBoundingClientRect());
+                return {hidden:[...root.querySelectorAll('.cig-vjs-full-only,.cig-vjs-badge')].every(el=>getComputedStyle(el).display==='none'),
+                    fits:items.every(r=>r.left>=rect.left-1&&r.right<=rect.right+1),
+                    aligned:items.filter(r=>r.height>0).every(r=>Math.abs((r.top+r.bottom)/2-(rect.top+rect.bottom)/2)<2)};
+            });
+            assert.deepEqual(layout,{hidden:true,fits:true,aligned:true},'compact preview '+width);
+        }
+        await page.evaluate(()=>window.originVideo=document.querySelector('.cig-vjs10 video'));
+        checks.push({videojs:true,compactPreview:true,oneVideo:true});
+        // Hold over the actual visible video surface, not a control overlay.
         const box=await player.locator('video').boundingBox();
-        await page.mouse.move(box.x+box.width/2,box.y+box.height/3);
+        await page.mouse.move(box.x+box.width/2,box.y+box.height/5);
         await page.mouse.down();
         await page.waitForSelector('.cig-hold-zoom');
         await page.mouse.up();
@@ -109,14 +108,31 @@ const modules = [
         checks.push({holdZoom:true,playingAfterZoom:true});
         await player.hover();
         await player.locator('media-fullscreen-button').click();
-        await page.waitForFunction(()=>document.fullscreenElement?.classList.contains('cig-vjs-surface'));
+        await page.waitForFunction(()=>!!document.fullscreenElement);
+        await player.locator('select').selectOption('1.25');
+        await page.waitForFunction(()=>originVideo.playbackRate===1.25);
+        const layout=await player.evaluate(root=>{
+            const row=root.querySelector('.cig-vjs-row'), rect=row.getBoundingClientRect();
+            return {visible:[...root.querySelectorAll('.cig-vjs-full-only')].every(el=>getComputedStyle(el).display!=='none'),
+                aligned:[...row.querySelectorAll('button,media-play-button,media-fullscreen-button,media-mute-button')].every(el=>{const r=el.getBoundingClientRect();return Math.abs((r.top+r.bottom)/2-(rect.top+rect.bottom)/2)<2;})};
+        });
+        assert.deepEqual(layout,{visible:true,aligned:true});
+        const nextPath=await page.evaluate(()=>{
+            const paths=[...document.querySelectorAll('.ovg-grid > .ovg-card')].map(c=>c.dataset.path);
+            return paths[(paths.indexOf('a.webm')+1)%paths.length];
+        });
+        await player.locator('.cig-vjs-row button').last().click();
+        await page.waitForFunction(path=>originVideo.dataset.cigCurrentPath===path&&originVideo.readyState>=2,nextPath);
+        await player.locator('.cig-vjs-row button').first().click();
+        await page.waitForFunction(()=>originVideo.dataset.cigCurrentPath==='a.webm'&&originVideo.readyState>=2);
         await player.locator('.cig-vjs-row button').last().click();
         await page.waitForFunction(path=>originVideo.dataset.cigCurrentPath===path&&originVideo.readyState>=2,nextPath);
         await page.evaluate(()=>document.exitFullscreen());
         await waitPlaying(nextPath);
         assert.equal(await page.evaluate(path=>testNode._outputVideoGallery.players.get(path)?.video===originVideo,nextPath),true);
         assert.equal(await page.locator('.cig-vjs10 video').count(),1);
-        checks.push({fullscreenNextExit:true});
+        assert.equal(await page.evaluate(()=>originVideo.playbackRate),1.25);
+        checks.push({fullscreenNextPreviousExit:true,rate:1.25,aligned:true});
         await page.locator('.ovg-close').click();
         assert.equal(await page.locator('.cig-vjs10 video').count(),0);
         checks.push({cleanup:true});
