@@ -29,12 +29,18 @@ function ensureStyles() {
 .cig-vjs10 .cig-vjs-surface{position:absolute;inset:0;display:block;background:#000;overflow:hidden}
 .cig-vjs10 .ovg-inline-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000;z-index:0}
 .cig-vjs-surface:fullscreen{width:100vw;height:100vh}
+.cig-vjs10[data-engine="videojs"] .ovg-inline-video{touch-action:pan-y pinch-zoom}
+.cig-vjs-swipe-hud{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:8;pointer-events:none;padding:8px 12px;border-radius:8px;background:#000b;color:white;font:600 14px/1.2 Arial,sans-serif;white-space:nowrap}
+.cig-vjs-swipe-hud[hidden]{display:none!important}
 .cig-vjs-controls{position:absolute;inset:auto 0 0;z-index:4;display:block;padding:8px 8px 4px;background:linear-gradient(transparent,rgba(0,0,0,.82));color:white;box-sizing:border-box;transition:opacity .15s}
 .cig-vjs-controls:not([data-visible]):not(:focus-within){opacity:0;pointer-events:none}
 .cig-vjs-surface:hover .cig-vjs-controls{pointer-events:auto}
 .cig-vjs-row{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:nowrap}
 .cig-vjs-row > *{align-self:center;margin-block:0}
 .cig-vjs10 .cig-vjs-row{width:100%;box-sizing:border-box;direction:ltr}
+.cig-vjs10 .cig-vjs-row > select{order:50!important}
+.cig-vjs10 .cig-vjs-row > media-mute-button{order:60!important}
+.cig-vjs10 .cig-vjs-row > input[type="range"]{order:70!important}
 .cig-vjs10 .cig-vjs-row > media-fullscreen-button{order:90!important}
 .cig-vjs10 .cig-vjs-row > .cig-vjs-next{order:100!important;margin-inline-end:0!important}
 .cig-vjs10:not(:fullscreen):not(:has(:fullscreen)) .cig-vjs-full-only{display:none!important}
@@ -102,15 +108,54 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     video.addEventListener("ratechange",syncRate,{signal});
     video.addEventListener("volumechange",()=>save(VOLUME_KEY,video.volume),{signal});
     let wasFullscreen=false, clickTimer=0, hold=null, suppressClick=false;
+    let swipe=null;
+    const hud=document.createElement("div");hud.className="cig-vjs-swipe-hud";hud.hidden=true;surface.append(hud);
+    const resetSwipe=()=>{swipe=null;hud.hidden=true;};
+    const fmt=t=>{const n=Math.max(0,Math.floor(t));return Math.floor(n/60)+":"+String(n%60).padStart(2,"0");};
+    const swipeTime=(g,x)=>{
+        const dx=x-g.x, ratio=dx/Math.max(120,g.width);
+        const span=clamp(g.duration*.35,12,90,12);
+        const momentum=clamp(1+Math.abs(dx)/Math.max(70,performance.now()-g.started)*.9,1,2.5,1);
+        return clamp(g.time+Math.sign(ratio)*Math.pow(Math.abs(ratio),.92)*span*momentum,0,g.duration,g.time);
+    };
     const onFs=()=>{const active=FS()===surface||surface.contains(FS());if(wasFullscreen&&!active)onFullscreenExit();wasFullscreen=active;};
     document.addEventListener("fullscreenchange",onFs,{signal});
     // One gesture owner. No canvas compositing except during the intentional zoom.
     surface.addEventListener("pointerdown",e=>{
         if(e.target!==video||e.button!==0||e.isPrimary===false||(!videojs&&e.clientY>video.getBoundingClientRect().bottom-75))return;
         suppressClick=false; hold=holdToZoom(e,()=>video.isConnected&&video.videoWidth?{element:video}:null);
+        if(videojs&&e.pointerType==="touch"&&Number.isFinite(video.duration)&&video.duration>0){
+            swipe={id:e.pointerId,x:e.clientX,y:e.clientY,time:video.currentTime,duration:video.duration,width:video.getBoundingClientRect().width,started:performance.now(),locked:false};
+        }
     },{capture:true,signal});
-    window.addEventListener("pointerup",()=>{if(hold?.used){suppressClick=true;clearTimeout(clickTimer);}hold=null;},{capture:true,signal});
-    window.addEventListener("pointercancel",()=>{hold=null;},{signal});
+    window.addEventListener("pointermove",e=>{
+        const g=swipe;
+        if(!g||g.id!==e.pointerId)return;
+        if(hold?.used||document.documentElement.dataset.cigHoldZoom){resetSwipe();return;}
+        const dx=e.clientX-g.x,dy=e.clientY-g.y;
+        if(!g.locked){
+            if(Math.max(Math.abs(dx),Math.abs(dy))<12)return;
+            if(Math.abs(dy)>Math.abs(dx)*1.15){resetSwipe();hold?.cancel();return;}
+            if(Math.abs(dx)<=Math.abs(dy)*1.15)return;
+            g.locked=true;hold?.cancel();clearTimeout(clickTimer);
+        }
+        e.preventDefault();
+        const t=swipeTime(g,e.clientX),delta=t-g.time;
+        hud.textContent=(delta>=0?"+":"−")+Math.abs(delta).toFixed(1)+(RU?" с":" s")+"   "+fmt(t)+" / "+fmt(g.duration);hud.hidden=false;
+    },{capture:true,passive:false,signal});
+    window.addEventListener("pointerup",e=>{
+        if(swipe&&swipe.id===e.pointerId){
+            const g=swipe;
+            if(g.locked&&!hold?.used&&!document.documentElement.dataset.cigHoldZoom){
+                try{video.currentTime=swipeTime(g,e.clientX);}catch{}
+                suppressClick=true;clearTimeout(clickTimer);e.preventDefault();
+            }
+            resetSwipe();
+        }
+        if(hold?.used){suppressClick=true;clearTimeout(clickTimer);}hold=null;
+    },{capture:true,passive:false,signal});
+    window.addEventListener("pointercancel",e=>{if(swipe?.id===e.pointerId)resetSwipe();hold?.cancel();hold=null;},{signal});
+    window.addEventListener("pointerdown",e=>{if(swipe&&e.pointerId!==swipe.id){resetSwipe();hold?.cancel();}},{capture:true,signal});
     surface.addEventListener("click",e=>{
         if(e.target!==video)return;
         if(suppressClick){suppressClick=false;e.preventDefault();e.stopImmediatePropagation();return;}
@@ -122,5 +167,5 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     surface.addEventListener("dblclick",e=>{if(e.target!==video||!videojs)return;e.preventDefault();e.stopImmediatePropagation();},{capture:true,signal});
     root.addEventListener("click",e=>e.stopPropagation(),{signal});
     root.addEventListener("dblclick",e=>e.stopPropagation(),{signal});
-    return { root,surface,videojs,requestFullscreen:toggleFs,dispose(){ctl.abort();hold?.cancel();clearTimeout(clickTimer);if(FS()===surface)document.exitFullscreen?.().catch(()=>{});root.remove();} };
+    return { root,surface,videojs,requestFullscreen:toggleFs,dispose(){ctl.abort();hold?.cancel();resetSwipe();clearTimeout(clickTimer);if(FS()===surface)document.exitFullscreen?.().catch(()=>{});root.remove();} };
 }
