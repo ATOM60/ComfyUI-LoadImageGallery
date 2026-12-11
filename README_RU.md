@@ -199,6 +199,8 @@ git clone https://github.com/ATOM60/ComfyUI-LoadImageGallery.git
 
 Перезапустите ComfyUI.
 
+GPU-проигрыватель Video.js 10.8.0 уже включён в репозиторий (`web/vendor/videojs10.mjs`) в виде готовой сборки. Устанавливать Node.js, npm или Video.js отдельно не нужно. Проигрыватель загружается локально, без CDN. При обновлении через Git сборка обновляется вместе с нодой. FFmpeg по-прежнему используется для миниатюр, CPU-режима и совместимости видео.
+
 Название ноды: **Liber Load Image from Gallery and Output Gallery**.
 
 ## Обновление
