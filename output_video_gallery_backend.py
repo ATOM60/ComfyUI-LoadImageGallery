@@ -43,6 +43,26 @@ _FFMPEG = None
 _FFMPEG_CHECKED = False
 
 
+class VideoFileResponse(web.FileResponse):
+    """Keep aiohttp Range/conditional handling, but avoid oversized sendfile calls."""
+
+    async def _sendfile(self, request, fobj, offset, count):
+        # Windows transports can reject a single multi-GiB sendfile operation.
+        # Stream bounded reads instead, preserving the original codec and bytes.
+        writer = await web.StreamResponse.prepare(self, request)
+        assert writer is not None
+        await asyncio.to_thread(fobj.seek, offset)
+        remaining = count
+        while remaining:
+            chunk = await asyncio.to_thread(fobj.read, min(256 * 1024, remaining))
+            if not chunk:
+                raise OSError("Video file ended before the advertised range")
+            await writer.write(chunk)
+            remaining -= len(chunk)
+        await writer.drain()
+        return writer
+
+
 def _root() -> Path:
     return Path(folder_paths.get_output_directory()).resolve()
 
@@ -370,7 +390,7 @@ async def list_videos(request):
 @PromptServer.instance.routes.get("/image-gallery/output/video")
 async def video_file(request):
     try:
-        return web.FileResponse(_resolve(request.query.get("path", "")), headers={"Cache-Control": "no-cache"})
+        return VideoFileResponse(_resolve(request.query.get("path", "")), headers={"Cache-Control": "no-cache"})
     except PermissionError as e: return web.Response(status=403, text=str(e))
     except FileNotFoundError: return web.Response(status=404, text="Видео не найдено")
     except Exception as e: return web.Response(status=400, text=str(e))
