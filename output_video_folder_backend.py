@@ -287,7 +287,7 @@ async def pick_output_video_folder(request):
 async def external_video_file(request):
     try:
         path = _resolve_extended(request.query.get("path", ""))
-        return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
+        return base.VideoFileResponse(path, headers={"Cache-Control": "no-cache"})
     except FileNotFoundError:
         return web.Response(status=404, text="Видео не найдено")
     except PermissionError as exc:
@@ -321,7 +321,7 @@ async def browser_proxy_file(request):
             return web.Response(status=400, text="Прокси разрешён только для внешних видео")
         source = _resolve_extended(raw)
         proxy = await asyncio.to_thread(_ensure_browser_proxy, source)
-        return web.FileResponse(
+        return base.VideoFileResponse(
             proxy,
             headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
