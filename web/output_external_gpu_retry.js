@@ -129,6 +129,7 @@ async function prepareCompatibleProxy(video, path, name) {
 function install(modal) {
     if (!(modal instanceof HTMLElement) || installed.has(modal)) return;
     installed.add(modal);
+    modal.dataset.cigExternalGpuRetry = "1";
 
     // Media errors do not bubble but do traverse capture. External videos that
     // Chromium cannot demux are intercepted before the core gallery removes the
