@@ -68,6 +68,11 @@ function fallbackToCpu(video, sourceError = null) {
 function onMediaError(event) {
     const video = event.target;
     if (!(video instanceof HTMLVideoElement)) return;
+    // The modal's external retry handler owns these errors; do not swallow
+    // them at document capture before the event reaches that handler.
+    const modal = video.closest(".ovg-modal");
+    const path = String(video.closest(".ovg-card")?.dataset?.path || "");
+    if (modal?.dataset.cigExternalGpuRetry === "1" && path.startsWith("__cig_external__/")) return;
     if (!fallbackToCpu(video)) return;
 
     // The same fullscreen shell continues with CPU decoding, so prevent the
