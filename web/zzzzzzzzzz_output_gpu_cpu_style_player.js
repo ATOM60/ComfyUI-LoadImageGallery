@@ -75,7 +75,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     const surface=document.createElement(videojs?"media-container":"div"); surface.className="cig-vjs-surface";
     const holder=video.parentElement; holder.insertBefore(root,video); root.append(surface); surface.append(video);
     video.controls=!videojs;video.loop=true;video.playsInline=true;video.preload="metadata";
-    video.defaultPlaybackRate=video.playbackRate=read(RATE_KEY,.25,3,1);video.volume=read(VOLUME_KEY,0,1,1);
+    video.defaultPlaybackRate=video.playbackRate=read(RATE_KEY,.05,3,1);video.volume=read(VOLUME_KEY,0,1,1);
     let row;
     if(videojs){
         const controls=document.createElement("media-controls");
@@ -88,7 +88,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     prev.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h3v14H5zM19 5 9 12l10 7z"/></svg>';
     next.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h3v14h-3zM5 5l10 7-10 7z"/></svg>';
     const rate=document.createElement("select");rate.classList.add("cig-vjs-full-only");rate.title=T.rate;rate.setAttribute("aria-label",T.rate);
-    for(let n=5;n<=60;n++){const v=n/20;const option=document.createElement("option");option.value=String(v);option.textContent=v+"×";rate.append(option);}
+    for(let n=1;n<=60;n++){const v=n/20;const option=document.createElement("option");option.value=String(v);option.textContent=v+"×";rate.append(option);}
     const syncRate=()=>{const v=video.playbackRate;rate.value=String(Math.round(v*20)/20);save(RATE_KEY,v);};
     rate.addEventListener("change",()=>{video.defaultPlaybackRate=video.playbackRate=Number(rate.value);},{signal});syncRate();
     row.insertBefore(prev,row.firstChild);
@@ -162,7 +162,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
         const momentum=clamp(1+Math.abs(dx)/Math.max(70,performance.now()-g.started)*.9,1,2.5,1);
         return clamp(g.time+Math.sign(ratio)*Math.pow(Math.abs(ratio),.92)*span*momentum,0,g.duration,g.time);
     };
-    const onFs=()=>{const active=FS()===surface||surface.contains(FS());if(wasFullscreen&&!active)onFullscreenExit();wasFullscreen=active;};
+    const onFs=()=>{const active=FS()===surface||surface.contains(FS());if(wasFullscreen&&!active){video.pause();onFullscreenExit();}wasFullscreen=active;};
     document.addEventListener("fullscreenchange",onFs,{signal});
     // One gesture owner. No canvas compositing except during the intentional zoom.
     surface.addEventListener("pointerdown",e=>{
