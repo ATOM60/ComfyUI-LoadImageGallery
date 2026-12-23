@@ -29,7 +29,7 @@ function ensureStyles() {
 .cig-vjs10 .cig-vjs-surface{position:absolute;inset:0;display:block;background:#000;overflow:hidden}
 .cig-vjs10 .ovg-inline-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000;z-index:0}
 .cig-vjs-surface:fullscreen{width:100vw;height:100vh}
-.cig-vjs10[data-engine="videojs"] .ovg-inline-video{touch-action:pan-y pinch-zoom}
+.cig-vjs10[data-engine="videojs"] .ovg-inline-video{touch-action:none}
 .cig-vjs-swipe-hud{position:absolute;left:50%;top:50%;translate:-50% -50%;z-index:8;pointer-events:none;padding:8px 12px;border-radius:8px;background:#000b;color:white;font:600 14px/1.2 Arial,sans-serif;white-space:nowrap}
 .cig-vjs-swipe-hud[hidden]{display:none!important}
 .cig-vjs-controls{position:absolute;inset:auto 0 0;z-index:4;display:block;padding:8px 8px 4px;background:linear-gradient(transparent,rgba(0,0,0,.82));color:white;box-sizing:border-box;transition:opacity .15s}
@@ -75,7 +75,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     const surface=document.createElement(videojs?"media-container":"div"); surface.className="cig-vjs-surface";
     const holder=video.parentElement; holder.insertBefore(root,video); root.append(surface); surface.append(video);
     video.controls=!videojs;video.loop=true;video.playsInline=true;video.preload="metadata";
-    video.defaultPlaybackRate=video.playbackRate=read(RATE_KEY,.25,3,1);video.volume=read(VOLUME_KEY,0,1,1);
+    video.defaultPlaybackRate=video.playbackRate=read(RATE_KEY,.05,3,1);video.volume=read(VOLUME_KEY,0,1,1);
     let row;
     if(videojs){
         const controls=document.createElement("media-controls");
@@ -88,7 +88,7 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     prev.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h3v14H5zM19 5 9 12l10 7z"/></svg>';
     next.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h3v14h-3zM5 5l10 7-10 7z"/></svg>';
     const rate=document.createElement("select");rate.classList.add("cig-vjs-full-only");rate.title=T.rate;rate.setAttribute("aria-label",T.rate);
-    for(let n=5;n<=60;n++){const v=n/20;const option=document.createElement("option");option.value=String(v);option.textContent=v+"×";rate.append(option);}
+    for(let n=1;n<=60;n++){const v=n/20;const option=document.createElement("option");option.value=String(v);option.textContent=v+"×";rate.append(option);}
     const syncRate=()=>{const v=video.playbackRate;rate.value=String(Math.round(v*20)/20);save(RATE_KEY,v);};
     rate.addEventListener("change",()=>{video.defaultPlaybackRate=video.playbackRate=Number(rate.value);},{signal});syncRate();
     row.insertBefore(prev,row.firstChild);
@@ -105,6 +105,50 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
     const toggleFs=()=>{if(FS()===surface)document.exitFullscreen?.().catch(()=>{});else surface.requestFullscreen?.().catch(()=>{});};
     if(!videojs)row.append(button(T.fs,"⛶",toggleFs,signal));
     row.append(next);
+    const frame=button(RU?"Кадр: ЛКМ вперёд, ПКМ назад; удержание назад":"Frame: left next, right previous; hold previous","▸▏",()=>{},signal);
+    row.insertBefore(frame,row.querySelector("media-time")||row.firstChild);
+    let frameInterval=1/30, lastFrame=null, frameCallback=0;
+    const observeFrame=(_,m)=>{
+        if(lastFrame&&!video.seeking){
+            const d=(m.mediaTime-lastFrame.mediaTime)/(m.presentedFrames-lastFrame.presentedFrames);
+            if(Number.isFinite(d)&&d>=1/240&&d<=1/5)frameInterval=d;
+        }
+        lastFrame=m;frameCallback=video.requestVideoFrameCallback(observeFrame);
+    };
+    if(video.requestVideoFrameCallback)frameCallback=video.requestVideoFrameCallback(observeFrame);
+    const stepFrame=direction=>{
+        video.pause();if(!Number.isFinite(video.duration)||!video.videoWidth)return;
+        video.currentTime=clamp(video.currentTime+direction*frameInterval,0,Math.max(0,video.duration-.0001),0);
+    };
+    let frameHold=0,frameHeld=false,frameTouch=false;
+    frame.addEventListener("pointerdown",e=>{
+        frameHeld=false;frameTouch=e.pointerType==="touch";
+        if(frameTouch){frame.setPointerCapture(e.pointerId);frameHold=setTimeout(()=>{frameHeld=true;stepFrame(-1);},500);}
+    },{signal});
+    for(const name of ["pointerup","pointercancel","lostpointercapture"])frame.addEventListener(name,()=>clearTimeout(frameHold),{signal});
+    frame.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();if(!frameHeld)stepFrame(1);frameHeld=false;},{signal});
+    frame.addEventListener("contextmenu",e=>{e.preventDefault();e.stopPropagation();if(!frameTouch)stepFrame(-1);},{signal});
+    let zoom=1,panX=0,panY=0,pinch=null,drag=null,gestureUsed=false;
+    const pointers=new Map();
+    const applyZoom=()=>{
+        const w=surface.clientWidth,h=surface.clientHeight;
+        panX=clamp(panX,-w*(zoom-1)/2,w*(zoom-1)/2,0);
+        panY=clamp(panY,-h*(zoom-1)/2,h*(zoom-1)/2,0);
+        video.style.transform=zoom===1?"":`translate(${panX}px,${panY}px) scale(${zoom})`;
+    };
+    const resetZoom=()=>{zoom=1;panX=panY=0;applyZoom();};
+    const zoomAt=(next,x,y)=>{
+        const r=surface.getBoundingClientRect(),cx=x-r.left-r.width/2,cy=y-r.top-r.height/2;
+        const ratio=next/zoom;panX=cx-(cx-panX)*ratio;panY=cy-(cy-panY)*ratio;zoom=next;applyZoom();
+    };
+    const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+    surface.addEventListener("wheel",e=>{
+        if(e.target!==video)return;e.preventDefault();e.stopImmediatePropagation();
+        zoomAt(clamp(zoom*Math.exp(-e.deltaY*.002),1,6,1),e.clientX,e.clientY);
+    },{capture:true,passive:false,signal});
+    video.addEventListener("loadstart",()=>{resetZoom();lastFrame=null;frameInterval=1/30;},{signal});
+    video.addEventListener("seeking",()=>{lastFrame=null;},{signal});
+    window.addEventListener("resize",applyZoom,{signal});
     video.addEventListener("ratechange",syncRate,{signal});
     video.addEventListener("volumechange",()=>save(VOLUME_KEY,video.volume),{signal});
     let wasFullscreen=false, clickTimer=0, hold=null, suppressClick=false;
@@ -118,10 +162,19 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
         const momentum=clamp(1+Math.abs(dx)/Math.max(70,performance.now()-g.started)*.9,1,2.5,1);
         return clamp(g.time+Math.sign(ratio)*Math.pow(Math.abs(ratio),.92)*span*momentum,0,g.duration,g.time);
     };
-    const onFs=()=>{const active=FS()===surface||surface.contains(FS());if(wasFullscreen&&!active)onFullscreenExit();wasFullscreen=active;};
+    const onFs=()=>{const active=FS()===surface||surface.contains(FS());if(wasFullscreen&&!active){video.pause();onFullscreenExit();}wasFullscreen=active;};
     document.addEventListener("fullscreenchange",onFs,{signal});
     // One gesture owner. No canvas compositing except during the intentional zoom.
     surface.addEventListener("pointerdown",e=>{
+        if(e.target===video&&videojs&&e.button===0){
+            if(!pointers.size)gestureUsed=false;
+            pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+            if(pointers.size===2){
+                const [a,b]=pointers.values();pinch={distance:Math.max(1,distance(a,b)),zoom,x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+                gestureUsed=true;hold?.cancel();resetSwipe();clearTimeout(clickTimer);return;
+            }
+            if(zoom>1){drag={id:e.pointerId,x:e.clientX,y:e.clientY};return;}
+        }
         if(e.target!==video||e.button!==0||e.isPrimary===false||(!videojs&&e.clientY>video.getBoundingClientRect().bottom-75))return;
         suppressClick=false; hold=holdToZoom(e,()=>video.isConnected&&video.videoWidth?{element:video}:null);
         if(videojs&&e.pointerType==="touch"&&Number.isFinite(video.duration)&&video.duration>0){
@@ -129,6 +182,19 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
         }
     },{capture:true,signal});
     window.addEventListener("pointermove",e=>{
+        if(pointers.has(e.pointerId)){
+            pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+            if(pinch&&pointers.size>=2){
+                const [a,b]=pointers.values(),x=(a.x+b.x)/2,y=(a.y+b.y)/2;
+                zoomAt(clamp(pinch.zoom*distance(a,b)/pinch.distance,1,6,1),pinch.x,pinch.y);
+                panX+=x-pinch.x;panY+=y-pinch.y;pinch.x=x;pinch.y=y;applyZoom();e.preventDefault();return;
+            }
+            if(drag?.id===e.pointerId){
+                const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+                if(gestureUsed||Math.hypot(dx,dy)>4){gestureUsed=true;panX+=dx;panY+=dy;drag.x=e.clientX;drag.y=e.clientY;applyZoom();e.preventDefault();}
+                return;
+            }
+        }
         const g=swipe;
         if(!g||g.id!==e.pointerId)return;
         if(hold?.used||document.documentElement.dataset.cigHoldZoom){resetSwipe();return;}
@@ -144,6 +210,9 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
         hud.textContent=(delta>=0?"+":"−")+Math.abs(delta).toFixed(1)+(RU?" с":" s")+"   "+fmt(t)+" / "+fmt(g.duration);hud.hidden=false;
     },{capture:true,passive:false,signal});
     window.addEventListener("pointerup",e=>{
+        pointers.delete(e.pointerId);
+        if(gestureUsed){suppressClick=true;clearTimeout(clickTimer);resetSwipe();hold?.cancel();hold=null;pinch=null;drag=null;return;}
+        drag=null;pinch=null;
         if(swipe&&swipe.id===e.pointerId){
             const g=swipe;
             if(g.locked&&!hold?.used&&!document.documentElement.dataset.cigHoldZoom){
@@ -154,18 +223,18 @@ export function mountGpuPlayer(video,{navigate,onFullscreenExit,videojs}) {
         }
         if(hold?.used){suppressClick=true;clearTimeout(clickTimer);}hold=null;
     },{capture:true,passive:false,signal});
-    window.addEventListener("pointercancel",e=>{if(swipe?.id===e.pointerId)resetSwipe();hold?.cancel();hold=null;},{signal});
+    window.addEventListener("pointercancel",e=>{pointers.delete(e.pointerId);pinch=null;drag=null;if(swipe?.id===e.pointerId)resetSwipe();hold?.cancel();hold=null;},{signal});
     window.addEventListener("pointerdown",e=>{if(swipe&&e.pointerId!==swipe.id){resetSwipe();hold?.cancel();}},{capture:true,signal});
     surface.addEventListener("click",e=>{
         if(e.target!==video)return;
         if(suppressClick){suppressClick=false;e.preventDefault();e.stopImmediatePropagation();return;}
         if(!videojs)return;
         e.preventDefault();e.stopImmediatePropagation();clearTimeout(clickTimer);
-        if(e.detail>=2){toggleFs();return;}
+        if(e.detail>=2){if(zoom>1)resetZoom();else toggleFs();return;}
         clickTimer=setTimeout(()=>video.paused?video.play().catch(()=>{}):video.pause(),250);
     },{capture:true,signal});
     surface.addEventListener("dblclick",e=>{if(e.target!==video||!videojs)return;e.preventDefault();e.stopImmediatePropagation();},{capture:true,signal});
     root.addEventListener("click",e=>e.stopPropagation(),{signal});
     root.addEventListener("dblclick",e=>e.stopPropagation(),{signal});
-    return { root,surface,videojs,requestFullscreen:toggleFs,dispose(){ctl.abort();hold?.cancel();resetSwipe();clearTimeout(clickTimer);if(FS()===surface)document.exitFullscreen?.().catch(()=>{});root.remove();} };
+    return { root,surface,videojs,requestFullscreen:toggleFs,dispose(){clearTimeout(frameHold);if(frameCallback)video.cancelVideoFrameCallback?.(frameCallback);resetZoom();ctl.abort();hold?.cancel();resetSwipe();clearTimeout(clickTimer);if(FS()===surface)document.exitFullscreen?.().catch(()=>{});root.remove();} };
 }
