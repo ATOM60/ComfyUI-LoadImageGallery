@@ -281,6 +281,7 @@ app.registerExtension({
                 thumbBlobs: new Map(),
                 players: new Map(),
                 playbackPositions: new Map(),
+                positionWriteAt: 0,
                 dragSuppressUntil: 0,
                 scrollRaf: 0,
                 escapeHandler: null,
@@ -411,10 +412,25 @@ app.registerExtension({
                 return state.marked.has(item.path) && state.marked.size > 1 ? [...state.marked] : [item.path];
             }
 
+            const POSITION_KEY = "ComfyUI-LoadImageGallery.videoPositions.v1";
+            try {
+                const stored = JSON.parse(localStorage.getItem(POSITION_KEY) || "[]");
+                if (Array.isArray(stored)) state.playbackPositions = new Map(stored.slice(-2000));
+            } catch (_) {}
+
+            function persistPositions(force = false) {
+                if (!force && Date.now() - state.positionWriteAt < 1000) return;
+                state.positionWriteAt = Date.now();
+                try { localStorage.setItem(POSITION_KEY, JSON.stringify([...state.playbackPositions].slice(-2000))); } catch (_) {}
+            }
+
             function rememberPosition(video, path) {
                 const item = state.videos.find(v => v.path === path);
                 if (!item || video.readyState < 1 || !Number.isFinite(video.currentTime)) return;
+                state.playbackPositions.delete(path);
                 state.playbackPositions.set(path, {mtime:item.mtime, time:video.currentTime});
+                if (state.playbackPositions.size > 2000) state.playbackPositions.delete(state.playbackPositions.keys().next().value);
+                persistPositions(video.paused);
             }
 
             function restorePosition(video, item) {
@@ -434,6 +450,7 @@ app.registerExtension({
                 if (!entry) return;
                 state.players.delete(path);
                 rememberPosition(entry.video, entry.video.dataset.cigCurrentPath || path);
+                persistPositions(true);
                 traceGpuPlayer("release", { path });
                 entry.player?.dispose();
                 try { entry.video.pause(); } catch (_) {}
