@@ -420,7 +420,13 @@ app.registerExtension({
             function restorePosition(video, item) {
                 const saved = state.playbackPositions.get(item.path);
                 if (!saved || saved.mtime !== item.mtime || saved.time <= 0) return;
-                try { video.currentTime = saved.time; } catch (_) {}
+                const apply = () => {
+                    if (video.dataset.cigCurrentPath !== item.path || !video.isConnected) return;
+                    const time = Number.isFinite(video.duration) ? Math.min(saved.time, Math.max(0, video.duration - .001)) : saved.time;
+                    try { video.currentTime = time; } catch (_) {}
+                };
+                if (video.readyState >= 1) apply();
+                else video.addEventListener("loadedmetadata", apply, {once:true});
             }
 
             function releaseInlinePlayer(path) {
@@ -550,7 +556,15 @@ app.registerExtension({
                     pauseOtherPlayers(entry.path);
                     traceGpuPlayer("play", { path:entry.path, readyState:video.readyState });
                 });
-                video.addEventListener("pause", () => traceGpuPlayer("pause", { path:entry.path, currentTime:video.currentTime }));
+                const saveCurrentPosition = () => {
+                    if (state.players.get(entry.path) === entry) rememberPosition(video, video.dataset.cigCurrentPath || entry.path);
+                };
+                video.addEventListener("pause", () => {
+                    saveCurrentPosition();
+                    traceGpuPlayer("pause", { path:entry.path, currentTime:video.currentTime });
+                });
+                video.addEventListener("seeked", saveCurrentPosition);
+                video.addEventListener("timeupdate", saveCurrentPosition);
                 video.addEventListener("loadeddata", () => traceGpuPlayer("loadeddata", { path:entry.path, readyState:video.readyState }));
                 video.addEventListener("seeking", () => traceGpuPlayer("seeking", { path:entry.path, currentTime:video.currentTime }));
                 video.addEventListener("seeked", () => traceGpuPlayer("seeked", { path:entry.path, currentTime:video.currentTime }));
