@@ -465,10 +465,9 @@ app.registerExtension({
                 if (video.readyState >= 1 && Number.isFinite(playback.currentTime) && Math.abs(video.currentTime - playback.currentTime) > .1) {
                     try { video.currentTime = playback.currentTime; } catch (_) {}
                 }
-                // Exiting fullscreen resumes the current video, including when
-                // DOM reparenting or fullscreen controls left the element paused.
+                // Keep the current frame paused when returning from fullscreen.
                 pauseOtherPlayers(path);
-                video.play()?.catch?.(() => {});
+                video.pause();
                 card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
             }
 
