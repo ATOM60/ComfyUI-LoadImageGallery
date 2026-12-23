@@ -280,6 +280,7 @@ app.registerExtension({
                 thumbActive: 0,
                 thumbBlobs: new Map(),
                 players: new Map(),
+                playbackPositions: new Map(),
                 dragSuppressUntil: 0,
                 scrollRaf: 0,
                 escapeHandler: null,
@@ -410,10 +411,23 @@ app.registerExtension({
                 return state.marked.has(item.path) && state.marked.size > 1 ? [...state.marked] : [item.path];
             }
 
+            function rememberPosition(video, path) {
+                const item = state.videos.find(v => v.path === path);
+                if (!item || video.readyState < 1 || !Number.isFinite(video.currentTime)) return;
+                state.playbackPositions.set(path, {mtime:item.mtime, time:video.currentTime});
+            }
+
+            function restorePosition(video, item) {
+                const saved = state.playbackPositions.get(item.path);
+                if (!saved || saved.mtime !== item.mtime || saved.time <= 0) return;
+                try { video.currentTime = saved.time; } catch (_) {}
+            }
+
             function releaseInlinePlayer(path) {
                 const entry = state.players.get(path);
                 if (!entry) return;
                 state.players.delete(path);
+                rememberPosition(entry.video, entry.video.dataset.cigCurrentPath || path);
                 traceGpuPlayer("release", { path });
                 entry.player?.dispose();
                 try { entry.video.pause(); } catch (_) {}
@@ -511,6 +525,7 @@ app.registerExtension({
                 const entry = { path:item.path, item, card, holder, img, fallback, playBtn, video, lastUsed:performance.now() };
                 state.players.set(item.path, entry);
                 video.dataset.cigCurrentPath = item.path;
+                restorePosition(video, item);
                 const playback = () => ({path: video.dataset.cigCurrentPath, rate:video.playbackRate, volume:video.volume, muted:video.muted, currentTime:video.currentTime});
                 entry.player = mountGpuPlayer(video, {videojs,
                     onFullscreenExit: () => restoreFullscreenPlayer(entry, playback()),
@@ -521,11 +536,13 @@ app.registerExtension({
                         if (index < 0 || paths.length < 2) return;
                         const target = state.videos.find(v=>v.path===paths[(index+dir+paths.length)%paths.length]);
                         if (!target) return;
+                        rememberPosition(video, video.dataset.cigCurrentPath);
                         video.dataset.cigCurrentPath = target.path;
                         video.poster = thumbUrl(target.path,target.mtime);
                         video.src = videoUrl(target.path,target.mtime);
+                        restorePosition(video, target);
                         video.play()?.catch(()=>{});
-                        if (!document.fullscreenElement && !document.webkitFullscreenElement) restoreFullscreenPlayer(entry, {...playback(),currentTime:0});
+                        if (!document.fullscreenElement && !document.webkitFullscreenElement) restoreFullscreenPlayer(entry, playback());
                     }
                 });
                 video.addEventListener("play", () => {
